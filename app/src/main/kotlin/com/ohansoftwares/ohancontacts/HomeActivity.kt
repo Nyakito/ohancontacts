@@ -1,5 +1,8 @@
 package com.ohansoftwares.ohancontacts
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -56,6 +59,8 @@ class HomeActivity : ComponentActivity() {
         allowed = demo || has(Manifest.permission.READ_CONTACTS)
         if (allowed) model.start() else request()
         setContent { if (allowed) App(model, askNotify = ::notifications) else Permission(refused, ::request) }
+        // Tells Android when the list is really on screen, not just the first frame.
+        if (allowed) lifecycleScope.launch { snapshotFlow { model.loaded }.first { it }; reportFullyDrawn() }
         opened(intent)
         Reminders.sync(this)
     }
@@ -89,10 +94,14 @@ class HomeActivity : ComponentActivity() {
         setContentView(frame)
     }
 
+    private var fresh = true
+
     override fun onResume() {
         super.onResume()
         if (!::model.isInitialized) return
-        if (!allowed && has(Manifest.permission.READ_CONTACTS)) { allowed = true; model.start() } else if (allowed) model.reload()
+        // onCreate has just started a load: a second one now would only compete with it.
+        if (!allowed && has(Manifest.permission.READ_CONTACTS)) { allowed = true; model.start() } else if (allowed && !fresh) model.reload()
+        fresh = false
         model.recheck()
     }
 

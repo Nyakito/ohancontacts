@@ -130,25 +130,27 @@ class Model(private val context: Context, private val source: Source, private va
             if (debounce) delay(250)
             val (list, gs) = withContext(Dispatchers.IO) { runCatching { source.load() }.getOrDefault(people) to runCatching { source.groups() }.getOrDefault(groups) }
             val hide = hidden
-            val (shownNow, counts, dupes, soon) = withContext(Dispatchers.Default) {
-                val today = java.time.LocalDate.now()
-                Quad(Sources.visible(list, hide), Sources.counts(list), Duplicates.find(list), Birthdays.upcoming(list, today).count { it.inDays <= 30 })
-            }
+            // The list first: everything else waits until it is on screen.
+            val shownNow = withContext(Dispatchers.Default) { Sources.visible(list, hide) }
             people = list
             visible = shownNow
+            groups = gs
+            group = group?.let { g -> gs.firstOrNull { it.title == g.title } }
+            loaded = true
+            follow()
+            // Then what only the ⋯ menu and Settings need: these walk all of [people].
+            val (counts, dupes, soon) = withContext(Dispatchers.Default) {
+                Triple(Sources.counts(list), Duplicates.find(list), Birthdays.upcoming(list, java.time.LocalDate.now()).count { it.inDays <= 30 })
+            }
             sources = counts
-            sourceLabels = withContext(Dispatchers.IO) { labels(counts.map { it.first }) }
             found = dupes
             soonBirthdays = soon
-            groups = gs
+            sourceLabels = withContext(Dispatchers.IO) { labels(counts.map { it.first }) }
             // Shortcuts and the widget show real favourites, never the demo's.
             if (source is PhoneContacts) withContext(Dispatchers.IO) {
                 runCatching { Favourites.shortcuts(context, list) }
                 runCatching { Favourites.widgets(context, list) }
             }
-            group = group?.let { g -> gs.firstOrNull { it.title == g.title } }
-            loaded = true
-            follow()
         }
     }
 
@@ -310,5 +312,3 @@ class Model(private val context: Context, private val source: Source, private va
 
     companion object { const val WHATSAPP = "com.whatsapp" }
 }
-
-private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

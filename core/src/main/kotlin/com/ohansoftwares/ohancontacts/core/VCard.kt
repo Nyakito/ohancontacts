@@ -15,7 +15,7 @@ object VCard {
         line("BEGIN:VCARD")
         line("VERSION:3.0")
         line("FN:" + esc(p.name))
-        val words = p.name.trim().split(Regex("\\s+"))
+        val words = p.name.trim().split(People.SPACES)
         val family = if (words.size > 1) words.last() else ""
         val given = if (words.size > 1) words.dropLast(1).joinToString(" ") else p.name.trim()
         line("N:${esc(family)};${esc(given)};;;")
@@ -200,7 +200,8 @@ object VCard {
 object Duplicates {
     data class Match(val people: List<Person>, val reason: String)
 
-    private fun nameKey(name: String) = People.fold(name).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private val NOT_ALNUM = Regex("[^\\p{L}\\p{N}]+")
+    private fun nameKey(name: String) = People.fold(name).replace(NOT_ALNUM, " ").trim()
     private fun numberKey(n: String) = People.digits(n).takeLast(9)
 
     /**

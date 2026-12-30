@@ -59,6 +59,8 @@ object People {
 
     /** Lower case without accents, so "Zoë" matches "zoe". */
     private val MARKS = Regex("\\p{M}+")
+    internal val SPACES = Regex("\\s+")
+    internal val EMAIL = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
 
     /** Called for every name on every sort and search, so plain ASCII skips the Unicode work. */
     fun fold(s: String): String =
@@ -120,17 +122,23 @@ object People {
     /** Names sort by letters, ignoring case, accents and leading symbols. */
     fun sortKey(name: String) = fold(name).trimStart { !it.isLetterOrDigit() }
 
-    fun sorted(list: List<Person>) = list.sortedWith(compareBy<Person>({ section(it.name) == "#" }, { sortKey(it.name) }))
+    /** Each name's key is worked out once, not on every comparison (40,000 of them for 1,800 people). */
+    fun sorted(list: List<Person>): List<Person> =
+        list.map { p -> val k = sortKey(p.name); Triple(p, sectionOf(k) == "#", k) }
+            .sortedWith(compareBy<Triple<Person, Boolean, String>>({ it.second }, { it.third }))
+            .map { it.first }
 
     /** The letter a name is filed under: A to Z, or # for anything else. */
-    fun section(name: String): String {
-        val c = sortKey(name).firstOrNull()?.uppercaseChar() ?: return "#"
+    fun section(name: String): String = sectionOf(sortKey(name))
+
+    private fun sectionOf(key: String): String {
+        val c = key.firstOrNull()?.uppercaseChar() ?: return "#"
         return if (c in 'A'..'Z') c.toString() else "#"
     }
 
     /** Up to two initials: "Amani Otieno" → "AO", "kim" → "K", "+254 700" → "#". */
     fun initials(name: String): String {
-        val words = name.trim().split(Regex("\\s+")).filter { w -> w.firstOrNull()?.isLetter() == true }
+        val words = name.trim().split(SPACES).filter { w -> w.firstOrNull()?.isLetter() == true }
         if (words.isEmpty()) return "#"
         val first = words.first().first().uppercaseChar()
         val last = if (words.size > 1) words.last().first().uppercaseChar().toString() else ""
@@ -154,7 +162,7 @@ data class Draft(
 ) {
     /** The draft with blank rows removed and text trimmed. */
     fun cleaned() = copy(
-        name = name.trim().replace(Regex("\\s+"), " "),
+        name = name.trim().replace(People.SPACES, " "),
         phones = phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
         emails = emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
         birthday = birthday.trim(),
@@ -165,7 +173,7 @@ data class Draft(
     fun problem(): String? {
         val c = cleaned()
         if (c.name.isEmpty() && c.phones.isEmpty() && c.emails.isEmpty()) return "Add a name or a number"
-        c.emails.firstOrNull { !Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+").matches(it.address) }?.let { return "Check the email ${it.address}" }
+        c.emails.firstOrNull { !People.EMAIL.matches(it.address) }?.let { return "Check the email ${it.address}" }
         c.phones.firstOrNull { People.digits(it.number).length < 3 }?.let { return "Check the number ${it.number}" }
         if (c.birthday.isNotEmpty() && Birthday.parse(c.birthday) == null) return "Write the birthday like 14 March or 14 March 1990"
         return null

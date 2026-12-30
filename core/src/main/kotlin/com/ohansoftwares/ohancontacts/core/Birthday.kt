@@ -42,18 +42,25 @@ data class Birthday(val month: Int, val day: Int, val year: Int? = null) {
             return MONTHS.indexOfFirst { it.lowercase().startsWith(w) }.takeIf { it >= 0 }?.plus(1)
         }
 
+        // Compiled once: parse runs for every birthday on every load.
+        private val SPACES = Regex("\\s+")
+        private val ISO = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})")
+        private val NO_YEAR = Regex("^--(\\d{2})-?(\\d{2})$")
+        private val COMPACT = Regex("^(\\d{4})(\\d{2})(\\d{2})$")
+        private val DAY_FIRST = Regex("^(\\d{1,2})[/.\\-](\\d{1,2})(?:[/.\\-](\\d{4}))?\\.?$")
+
         /**
          * Reads what Android stores ("1990-03-14", "--03-14", "19900314") and what people type:
          * "14 March 1990", "14 mar", "March 14", "14/03/1990", "14.3.".
          */
         fun parse(text: String): Birthday? {
-            val t = text.trim().replace(Regex("\\s+"), " ")
+            val t = text.trim().replace(SPACES, " ")
             if (t.isEmpty()) return null
-            Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(t)?.let { m -> return valid(m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[1].toInt()) }
-            Regex("^--(\\d{2})-?(\\d{2})$").find(t)?.let { m -> return valid(m.groupValues[1].toInt(), m.groupValues[2].toInt(), null) }
-            Regex("^(\\d{4})(\\d{2})(\\d{2})$").find(t)?.let { m -> return valid(m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[1].toInt()) }
+            ISO.find(t)?.let { m -> return valid(m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[1].toInt()) }
+            NO_YEAR.find(t)?.let { m -> return valid(m.groupValues[1].toInt(), m.groupValues[2].toInt(), null) }
+            COMPACT.find(t)?.let { m -> return valid(m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[1].toInt()) }
             // Day first, the way most of the world writes it.
-            Regex("^(\\d{1,2})[/.\\-](\\d{1,2})(?:[/.\\-](\\d{4}))?\\.?$").find(t)?.let { m ->
+            DAY_FIRST.find(t)?.let { m ->
                 return valid(m.groupValues[2].toInt(), m.groupValues[1].toInt(), m.groupValues[3].takeIf { it.isNotEmpty() }?.toInt())
             }
             val words = t.replace(",", " ").split(' ').filter { it.isNotEmpty() }
@@ -72,7 +79,8 @@ object Birthdays {
 
     fun upcoming(list: List<Person>, today: LocalDate): List<Soon> =
         list.mapNotNull { p -> p.birthday?.let { b -> Soon(p, b.next(today), b.daysUntil(today), b.turns(today)) } }
-            .sortedWith(compareBy<Soon>({ it.inDays }, { People.sortKey(it.person.name) }))
+            .map { it to People.sortKey(it.person.name) }
+            .sortedWith(compareBy<Pair<Soon, String>>({ it.first.inDays }, { it.second })).map { it.first }
 
     /** "Today", "Tomorrow", "In 5 days", or the date when it's further off. */
     fun whenText(s: Soon): String = when (s.inDays) {
