@@ -58,7 +58,7 @@ object Reminders {
         soon.forEachIndexed { i, s ->
             val p = s.person
             val first = p.name.substringBefore(' ').ifEmpty { p.name }
-            val open = PendingIntent.getActivity(c, 10 + i * 3, Intent(c, MainActivity::class.java).setAction(MainActivity.SHOW)
+            val open = PendingIntent.getActivity(c, 10 + i * 3, Intent(c, HomeActivity::class.java).setAction(HomeActivity.SHOW)
                 .putExtra("id", p.id).putExtra("lookup", p.lookup).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)

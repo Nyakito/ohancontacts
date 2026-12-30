@@ -85,7 +85,7 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
     var deleting by remember { mutableStateOf<Person?>(null) }
     var choose by remember { mutableStateOf<Pair<Person, String>?>(null) } // person and action, when they have several numbers
     var tools by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf<String?>(null) } // "birthdays" or "duplicates"
+    var page by remember { mutableStateOf<String?>(null) } // "birthdays", "duplicates" or "settings"
     var newGroup by remember { mutableStateOf(false) }
     var labels by remember { mutableStateOf<Person?>(null) }
     var sharing by remember { mutableStateOf<Person?>(null) }
@@ -123,6 +123,9 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
             when (page) {
                 "birthdays" -> BirthdaysPage(model) { page = null }
                 "duplicates" -> DuplicatesPage(model) { page = null }
+                "settings" -> SettingsScreen(model, onReminders = { on ->
+                    if (on) askNotify { ok -> if (ok) model.turnReminders(true) else model.note = "Notifications are off for OhanContacts" } else model.turnReminders(false)
+                }) { page = null }
             }
         }
         if (page != null && !model.isOpen) BackHandler { page = null }
@@ -164,7 +167,7 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
                     runCatching { saveFile.launch(name) }.onFailure { model.exportToDownloads(name, everyone()) }
                 },
                 onNewGroup = { tools = false; newGroup = true },
-                onReminders = { on -> if (on) askNotify { ok -> if (ok) model.turnReminders(true) else model.note = "Notifications are off for OhanContacts" } else model.turnReminders(false) })
+                onSettings = { tools = false; page = "settings" })
         }
         Panel(model.incoming != null, onClose = { model.incoming = null }, title = "Add contacts?") {
             val (uri, n) = model.incoming ?: (null to 0)
@@ -232,7 +235,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
                 DotText("Contacts", Modifier.weight(1f), size = 30.sp)
                 if (model.loaded) Say("${model.people.size}", color = Faint, size = 14.sp)
                 Spacer(Modifier.width(12.dp))
-                RoundButton(Icons.MORE, "Birthdays, duplicates, import and export", size = 44.dp, onClick = onTools)
+                RoundButton(Icons.MORE, "Birthdays, duplicates, backup and settings", size = 44.dp, onClick = onTools)
             }
             Field(model.query, { model.query = it }, "Search names, numbers, email", Modifier.padding(horizontal = 16.dp), lead = Icons.SEARCH)
             GroupChips(model)

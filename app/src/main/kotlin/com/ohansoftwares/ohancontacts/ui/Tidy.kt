@@ -58,26 +58,11 @@ import java.time.LocalDate
 
 /** The tools behind the ⋯ button. */
 @Composable
-fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () -> Unit, onImport: () -> Unit, onExport: () -> Unit, onNewGroup: () -> Unit, onReminders: (Boolean) -> Unit) {
+fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () -> Unit, onImport: () -> Unit, onExport: () -> Unit, onNewGroup: () -> Unit, onSettings: () -> Unit) {
     val soon = remember(model.people) { Birthdays.upcoming(model.people, LocalDate.now()).count { it.inDays <= 30 } }
     val dupes = remember(model.people, model.notSame) { model.duplicates.size }
     Column(Modifier.card()) {
         Item("Birthdays", if (soon == 0) "None in the next month" else "$soon in the next month", onClick = onBirthdays) { Icon(Icons.CAKE, color = Grey) }
-        Rule()
-        Item("Birthday reminders", if (model.reminders) "A note at 9:00 on the day" else "Off", onClick = { onReminders(!model.reminders) }) {
-            Toggle(model.reminders) { onReminders(it) }
-        }
-        if (model.reminders && model.autostart == false) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp).background(Raised, RoundedCornerShape(20.dp))
-                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Say("Turn on Autostart", size = 15.sp, weight = 500)
-                    Say("HyperOS holds reminders back until OhanContacts may start by itself", size = 13.sp, color = Grey)
-                }
-                Spacer(Modifier.width(8.dp))
-                Pill("Open") { model.openAutostart() }
-            }
-        }
         Rule()
         Item("Duplicates", if (dupes == 0) "None found" else "$dupes to look at", onClick = onDuplicates) { if (dupes > 0) LiveDot() else Icon(Icons.CHECK, color = Faint) }
         Rule()
@@ -88,6 +73,24 @@ fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () ->
         Item(if (model.group != null) "Back up ${model.group!!.title}" else "Back up everyone", "One .vcf file with favourites, groups and birthdays. Any phone can read it", onClick = onExport) { Icon(Icons.SHARE, color = Grey) }
         Rule()
         Item("Restore or import", "Adds everyone in a .vcf file who isn't here yet", onClick = onImport) { Icon(Icons.DOWNLOAD, color = Grey) }
+    }
+    Spacer(Modifier.height(12.dp))
+    Column(Modifier.card()) {
+        Item("Settings", "App name, birthday reminders, about", onClick = onSettings) { Icon(Icons.SETTINGS, color = Grey) }
+    }
+}
+
+/** HyperOS holds alarms back until the app may start by itself. */
+@Composable
+fun AutostartCard(model: Model) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp).background(Raised, RoundedCornerShape(20.dp))
+        .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Say("Turn on Autostart", size = 15.sp, weight = 500)
+            Say("HyperOS holds reminders back until OhanContacts may start by itself", size = 13.sp, color = Grey)
+        }
+        Spacer(Modifier.width(8.dp))
+        Pill("Open") { model.openAutostart() }
     }
 }
 

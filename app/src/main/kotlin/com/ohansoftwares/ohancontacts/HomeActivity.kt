@@ -19,7 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.ohansoftwares.ohancontacts.ui.App
 import com.ohansoftwares.ohancontacts.ui.Permission
 
-class MainActivity : ComponentActivity() {
+class HomeActivity : ComponentActivity() {
     private lateinit var model: Model
     private var allowed by mutableStateOf(false)
     private var refused by mutableStateOf(false)
@@ -99,4 +99,13 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() { super.onDestroy(); if (::model.isInitialized) model.stop() }
 
     companion object { const val SHOW = "com.ohansoftwares.ohancontacts.SHOW" }
+
+    override fun onStop() {
+        super.onStop()
+        // The favourites' shortcuts belonged to the old name's alias: write them again.
+        if (!isChangingConfigurations && AppName.apply(this) && ::model.isInitialized) {
+            getSharedPreferences("contacts", MODE_PRIVATE).edit().remove("shortcuts").apply()
+            if (allowed && !demo) model.people.let { list -> kotlin.concurrent.thread { runCatching { Favourites.shortcuts(applicationContext, list) } } }
+        }
+    }
 }

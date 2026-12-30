@@ -98,7 +98,7 @@ object Favourites {
 
     fun build(c: Context, favs: List<Person>?): RemoteViews {
         val v = RemoteViews(c.packageName, R.layout.widget)
-        val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(c, 0, Intent(c, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         v.setOnClickPendingIntent(R.id.title, open)
         val shown = favs.orEmpty().take(CELLS.size)
         v.setViewVisibility(R.id.row2, if (shown.size > 4) View.VISIBLE else View.GONE)
