@@ -18,7 +18,36 @@ data class Person(
     val birthday: Birthday? = null,
     /** The groups (labels) this person is in, by id. */
     val groups: Set<Long> = emptySet(),
+    /** The accounts holding this person, as [Sources.key]s: a Google account, WhatsApp, the phone. */
+    val sources: Set<String> = emptySet(),
 )
+
+/**
+ * Which accounts' contacts the list shows. You hide sources rather than pick them, so an
+ * account added later shows until you say otherwise.
+ */
+object Sources {
+    fun key(type: String?, name: String?) = "${type.orEmpty()}|${name.orEmpty()}"
+    fun type(key: String) = key.substringBefore('|')
+    fun name(key: String) = key.substringAfter('|')
+
+    /** Shown when any account holding them is shown; people with no known account always are. */
+    fun visible(list: List<Person>, hidden: Set<String>): List<Person> =
+        if (hidden.isEmpty()) list else list.filter { p -> p.sources.isEmpty() || p.sources.any { it !in hidden } }
+
+    /** How many people each account holds, most first. */
+    fun counts(list: List<Person>): List<Pair<String, Int>> {
+        val n = HashMap<String, Int>()
+        for (p in list) for (s in p.sources) n[s] = (n[s] ?: 0) + 1
+        return n.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key to it.value }
+    }
+
+    /** Hiding [key] is refused when it would leave nothing on; returns the new hidden set. */
+    fun toggle(all: Collection<String>, hidden: Set<String>, key: String): Set<String> =
+        if (key in hidden) hidden - key
+        else if (all.count { it !in hidden && it != key } == 0) hidden
+        else hidden + key
+}
 
 /** A label such as "Family". The same title in two accounts is one group here, with both ids. */
 data class Group(val title: String, val ids: Set<Long>) {

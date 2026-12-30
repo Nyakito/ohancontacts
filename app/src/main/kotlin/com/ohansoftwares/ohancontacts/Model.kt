@@ -13,6 +13,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import com.ohansoftwares.ohancontacts.core.Birthdays
+import com.ohansoftwares.ohancontacts.core.Sources
 import com.ohansoftwares.ohancontacts.core.Birthday
 import com.ohansoftwares.ohancontacts.core.Draft
 import com.ohansoftwares.ohancontacts.core.Duplicates
@@ -73,10 +75,45 @@ class Model(private val context: Context, private val source: Source, private va
         val found = withContext(Dispatchers.IO) { runCatching { source.resolve(k.first, k.second) }.getOrNull() }
         openKey = found
     }
-    val shown: List<Person> get() = People.search(group?.let { g -> people.filter { g.has(it) } } ?: people, query)
-    val duplicates: List<Duplicates.Match> get() = Duplicates.find(people).filter { key(it) !in notSame }
+    /** Accounts whose contacts the list leaves out (Settings → Contacts to show). */
+    // The demo keeps its own, so trying it never hides anyone's real contacts.
+    private val hiddenKey = if (source is PhoneContacts) "hiddenSources" else "demoHiddenSources"
+    var hidden by mutableStateOf(prefs.getStringSet(hiddenKey, emptySet())!!.toSet())
+        private set
+    /** Everyone the list shows: [people] less the hidden accounts. */
+    var visible by mutableStateOf<List<Person>>(emptyList())
+        private set
+    /** Every account holding contacts, with how many, most first. */
+    var sources by mutableStateOf<List<Pair<String, Int>>>(emptyList())
+        private set
+    /** Each account's name for Settings, and its account name where two would read the same. */
+    var sourceLabels by mutableStateOf<Map<String, Pair<String, String?>>>(emptyMap())
+        private set
+    /** Worked out off the main thread after each load: these walk all of [people]. */
+    private var found by mutableStateOf<List<Duplicates.Match>>(emptyList())
+    var soonBirthdays by mutableStateOf(0)
+        private set
+
+    val shown: List<Person> get() = People.search(group?.let { g -> visible.filter { g.has(it) } } ?: visible, query)
+    val duplicates: List<Duplicates.Match> get() = found.filter { key(it) !in notSame }
     private fun key(m: Duplicates.Match) = m.people.map { it.lookup }.sorted().joinToString("|")
-    val favourites: List<Person> get() = people.filter { it.starred }
+    val favourites: List<Person> get() = visible.filter { it.starred }
+
+    private fun labels(keys: List<String>): Map<String, Pair<String, String?>> {
+        val plain = keys.associateWith { SourceNames.label(context, it) }
+        val twice = plain.values.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        return plain.mapValues { (k, l) -> l to Sources.name(k).ifEmpty { null }?.takeIf { l in twice || Sources.type(k) == "com.google" } }
+    }
+
+    /** Shows or hides one account's contacts; the last one shown stays. */
+    fun toggleSource(key: String) {
+        val next = Sources.toggle(sources.map { it.first }, hidden, key)
+        if (next == hidden) { note = "Keep at least one on"; return }
+        hidden = next
+        prefs.edit().putStringSet(hiddenKey, next).apply()
+        val all = people
+        scope.launch { visible = withContext(Dispatchers.Default) { Sources.visible(all, next) } }
+    }
 
     private var reloading: Job? = null
 
@@ -92,7 +129,17 @@ class Model(private val context: Context, private val source: Source, private va
         reloading = scope.launch {
             if (debounce) delay(250)
             val (list, gs) = withContext(Dispatchers.IO) { runCatching { source.load() }.getOrDefault(people) to runCatching { source.groups() }.getOrDefault(groups) }
+            val hide = hidden
+            val (shownNow, counts, dupes, soon) = withContext(Dispatchers.Default) {
+                val today = java.time.LocalDate.now()
+                Quad(Sources.visible(list, hide), Sources.counts(list), Duplicates.find(list), Birthdays.upcoming(list, today).count { it.inDays <= 30 })
+            }
             people = list
+            visible = shownNow
+            sources = counts
+            sourceLabels = withContext(Dispatchers.IO) { labels(counts.map { it.first }) }
+            found = dupes
+            soonBirthdays = soon
             groups = gs
             // Shortcuts and the widget show real favourites, never the demo's.
             if (source is PhoneContacts) withContext(Dispatchers.IO) {
@@ -263,3 +310,5 @@ class Model(private val context: Context, private val source: Source, private va
 
     companion object { const val WHATSAPP = "com.whatsapp" }
 }
+
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

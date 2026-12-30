@@ -18,6 +18,7 @@ import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
+import com.ohansoftwares.ohancontacts.core.Sources
 import com.ohansoftwares.ohancontacts.core.Birthday
 import com.ohansoftwares.ohancontacts.core.Draft
 import com.ohansoftwares.ohancontacts.core.Group
@@ -80,6 +81,11 @@ class PhoneContacts(context: Context) : Source {
         cr.query(Data.CONTENT_URI, arrayOf(GroupMembership.CONTACT_ID, GroupMembership.GROUP_ROW_ID), "${Data.MIMETYPE}=?", arrayOf(GroupMembership.CONTENT_ITEM_TYPE), null)?.use { c ->
             while (c.moveToNext()) groups.getOrPut(c.getLong(0)) { mutableSetOf() } += c.getLong(1)
         }
+        // Which accounts hold each contact (Google, WhatsApp, the phone), for Settings → Contacts to show.
+        val sources = HashMap<Long, MutableSet<String>>()
+        cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME), "${RawContacts.DELETED}=0", null, null)?.use { c ->
+            while (c.moveToNext()) sources.getOrPut(c.getLong(0)) { mutableSetOf() } += Sources.key(c.getString(1), c.getString(2))
+        }
         val out = ArrayList<Person>()
         cr.query(
             Contacts.CONTENT_URI,
@@ -90,7 +96,7 @@ class PhoneContacts(context: Context) : Source {
                 val id = c.getLong(0)
                 val ps = phones[id].orEmpty(); val es = emails[id].orEmpty()
                 val name = c.getString(2)?.takeIf { it.isNotBlank() } ?: ps.firstOrNull()?.number ?: es.firstOrNull()?.address ?: continue
-                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5), birthdays[id], groups[id].orEmpty())
+                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5), birthdays[id], groups[id].orEmpty(), sources[id].orEmpty())
             }
         }
         return People.sorted(out)
@@ -280,7 +286,7 @@ class PhoneContacts(context: Context) : Source {
 /** Made-up people, used for screenshots so no one's real contacts are ever published. */
 class DemoContacts : Source {
     private var next = 100L
-    private val list = mutableListOf(
+    private val list = listOf(
         Person(1, "1", "Amani Otieno", listOf(Phone("+254 712 345 678"), Phone("+254 20 555 0101", "Work")), listOf(Email("amani@example.com")), starred = true,
             birthday = demoDay(3, 1994), groups = setOf(901L, 902L)),
         Person(2, "2", "Brian Kiprono", listOf(Phone("+254 733 444 555")), groups = setOf(902L)),
@@ -304,7 +310,7 @@ class DemoContacts : Source {
         Person(19, "19", "Tabitha Wanjiku", listOf(Phone("+254 791 212 323"))),
         Person(20, "20", "Wycliffe Barasa", listOf(Phone("+254 702 434 545"))),
         Person(21, "21", "Zawadi Mumbi", listOf(Phone("+254 713 656 767"))),
-    )
+    ).map { it.copy(sources = demoSources(it.id)) }.toMutableList()
     private var listener: (() -> Unit)? = null
 
     private var groupList = mutableListOf(Group("Family", setOf(901L)), Group("Work", setOf(902L)))
@@ -328,6 +334,17 @@ class DemoContacts : Source {
     override fun star(p: Person, on: Boolean) { list.replaceAll { if (it.id == p.id) it.copy(starred = on) else it }; listener?.invoke() }
     override fun watch(onChange: () -> Unit) { listener = onChange }
     override fun unwatch() { listener = null }
+}
+
+/** Made-up accounts for the demo, so Settings → Contacts to show has something to pick. */
+private val DEMO_GOOGLE = Sources.key("com.google", "you@example.com")
+private val DEMO_WHATSAPP = Sources.key("com.whatsapp", "WhatsApp")
+private val DEMO_PHONE = Sources.key(null, null)
+private fun demoSources(id: Long): Set<String> = when {
+    id % 5 == 0L -> setOf(DEMO_PHONE)
+    id % 3 == 0L -> setOf(DEMO_WHATSAPP)
+    id % 2 == 0L -> setOf(DEMO_GOOGLE, DEMO_WHATSAPP)
+    else -> setOf(DEMO_GOOGLE)
 }
 
 /** A demo birthday [inDays] from today, so the screenshots always show some coming up. */

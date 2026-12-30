@@ -17,6 +17,7 @@
 <p align="center">
   <img src="docs/screenshots/widget.png" width="23%" alt="The favourites widget" />
   <img src="docs/screenshots/reminders.png" width="23%" alt="Birthday reminders, backup and restore" />
+  <img src="docs/screenshots/sources.png" width="23%" alt="Choosing which accounts' contacts to show" />
 </p>
 
 <sub>Screenshots use made-up people.</sub>
@@ -34,7 +35,8 @@
 - **Swipe a contact right to call, left to message.** The icon behind fills in when you've gone far enough; let go short of it and nothing happens. Calls open your dialer, so nothing dials by itself.
 - **Hold the app icon** to call one of your first four favourites.
 - **Widget:** long-press your home screen and add OhanContacts' Favourites. Tap a face to dial them.
-- **⋯ menu:** upcoming birthdays, duplicates, a new group, backup and restore, and **Settings**: pick the app's name (OhanContacts, Contacts, People or Phonebook) and turn birthday reminders on or off.
+- **⋯ menu:** upcoming birthdays, duplicates, a new group, backup and restore, and **Settings**: pick the app's name (OhanContacts, Contacts, People or Phonebook), choose whose contacts to show, and turn birthday reminders on or off.
+- **Contacts to show** (in Settings) lists every account your contacts come from, such as Google, WhatsApp, Telegram or the phone itself, with how many people each holds. Turn one off to leave its people out of the list, favourites and search. Someone saved in two accounts stays while either is on, and nothing is deleted.
 - **Birthday reminders** put a note on your phone at 9:00 on the day, with Call and Message buttons. On HyperOS, turn on **Autostart** for OhanContacts so the note can arrive; Settings shows a card with a shortcut when it's off. If GeminiDate reminds you of birthdays too, keep only one of them on.
 - **Duplicates** are people with the same number (with or without the country code), email or name. **Merge** links them into one contact, the way Android does, and nothing is deleted. **Not the same** hides a pair for good.
 - **Back up** saves everyone, or the group you're looking at, as one dated `.vcf` file any phone can read. It keeps favourites and groups too, which other apps ignore and OhanContacts puts back. Phones without a file picker get it in Downloads.

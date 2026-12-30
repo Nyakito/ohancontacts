@@ -214,9 +214,9 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
     val scope = rememberCoroutineScope()
     val searching = model.query.isNotBlank()
     // Worked out only when the people, the search or the group change, never while scrolling.
-    val shown = remember(model.people, model.query, model.group) { model.shown }
-    val hasFavourites = remember(model.people) { model.people.any { it.starred } }
-    val letters = remember(model.people) { People.letters(model.people) }
+    val shown = remember(model.visible, model.query, model.group) { model.shown }
+    val hasFavourites = remember(model.visible) { model.visible.any { it.starred } }
+    val letters = remember(model.visible) { People.letters(model.visible) }
     val rows = remember(shown, searching, hasFavourites, model.group) {
         buildList<Row_> {
             if (!searching && model.group == null && hasFavourites) add(Favs)
@@ -238,7 +238,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 DotText("Contacts", Modifier.weight(1f), size = 30.sp)
-                if (model.loaded) Say("${model.people.size}", color = Faint, size = 14.sp)
+                if (model.loaded) Say("${model.visible.size}", color = Faint, size = 14.sp)
                 Spacer(Modifier.width(12.dp))
                 RoundButton(Icons.MORE, "Birthdays, duplicates, backup and settings", size = 44.dp, onClick = onTools)
             }
@@ -248,6 +248,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
             when {
                 !model.loaded -> {}
                 model.people.isEmpty() -> Empty("NO ONE YET", "Tap + to add your first contact.")
+                model.visible.isEmpty() -> Empty("ALL HIDDEN", "Settings → Contacts to show picks whose contacts appear here.")
                 shown.isEmpty() && model.group != null && !searching -> Empty("EMPTY GROUP", "Add people to ${model.group!!.title} from their page.")
                 shown.isEmpty() -> Empty("NO MATCH", "No one matches “${model.query.trim()}”.")
                 else -> LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp, end = 28.dp)) {
@@ -263,7 +264,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
                 }
             }
         }
-        if (!searching && model.group == null && model.people.size > 12) {
+        if (!searching && model.group == null && model.visible.size > 12) {
             Scroller(letters, Modifier.align(Alignment.CenterEnd).padding(top = 160.dp, bottom = 120.dp)) { letter ->
                 letterAt[letter]?.let { scope.launch { state.scrollToItem(it) } }
             }
@@ -274,7 +275,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
 
 @Composable
 private fun FavouriteRow(model: Model) {
-    val favourites = remember(model.people) { model.favourites }
+    val favourites = remember(model.visible) { model.favourites }
     Column {
         Caption("Favourites", Modifier.padding(start = 24.dp, top = 12.dp, bottom = 10.dp))
         LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

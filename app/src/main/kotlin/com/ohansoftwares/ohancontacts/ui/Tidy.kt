@@ -59,8 +59,9 @@ import java.time.LocalDate
 /** The tools behind the ⋯ button. */
 @Composable
 fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () -> Unit, onImport: () -> Unit, onExport: () -> Unit, onNewGroup: () -> Unit, onSettings: () -> Unit) {
-    val soon = remember(model.people) { Birthdays.upcoming(model.people, LocalDate.now()).count { it.inDays <= 30 } }
-    val dupes = remember(model.people, model.notSame) { model.duplicates.size }
+    // Both are worked out in the background when contacts load, so the menu opens at once.
+    val soon = model.soonBirthdays
+    val dupes = model.duplicates.size
     Column(Modifier.card()) {
         Item("Birthdays", if (soon == 0) "None in the next month" else "$soon in the next month", onClick = onBirthdays) { Icon(Icons.CAKE, color = Grey) }
         Rule()
@@ -76,7 +77,7 @@ fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () ->
     }
     Spacer(Modifier.height(12.dp))
     Column(Modifier.card()) {
-        Item("Settings", "App name, birthday reminders, about", onClick = onSettings) { Icon(Icons.SETTINGS, color = Grey) }
+        Item("Settings", "Contacts to show, app name, birthday reminders", onClick = onSettings) { Icon(Icons.SETTINGS, color = Grey) }
     }
 }
 
@@ -98,8 +99,8 @@ fun AutostartCard(model: Model) {
 @Composable
 fun GroupChips(model: Model) {
     // Only groups with people in them earn a chip; the Labels panel still lists every group.
-    val shown = remember(model.people, model.groups) {
-        model.groups.map { g -> g to model.people.count { g.has(it) } }.filter { it.second > 0 }
+    val shown = remember(model.visible, model.groups) {
+        model.groups.map { g -> g to model.visible.count { g.has(it) } }.filter { it.second > 0 }
     }
     if (shown.isEmpty()) return
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
@@ -148,7 +149,7 @@ fun BirthdaysPage(model: Model, onBack: () -> Unit) = Page("Birthdays", onBack) 
 
 @Composable
 fun DuplicatesPage(model: Model, onBack: () -> Unit) = Page("Duplicates", onBack) {
-    val list = remember(model.people, model.notSame) { model.duplicates }
+    val list = model.duplicates
     if (list.isEmpty()) { Empty("ALL TIDY", "No one seems to be saved twice."); return@Page }
     Say("Merging links them into one contact, the way Android does. Nothing is deleted, and every number and email is kept.",
         Modifier.padding(horizontal = 24.dp, vertical = 4.dp), size = 13.sp, color = Faint)
