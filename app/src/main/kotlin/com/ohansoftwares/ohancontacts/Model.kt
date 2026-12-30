@@ -3,14 +3,22 @@ package com.ohansoftwares.ohancontacts
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import com.ohansoftwares.ohancontacts.core.Birthday
 import com.ohansoftwares.ohancontacts.core.Draft
+import com.ohansoftwares.ohancontacts.core.Duplicates
+import com.ohansoftwares.ohancontacts.core.Group
+import com.ohansoftwares.ohancontacts.core.VCard
+import java.io.File
 import com.ohansoftwares.ohancontacts.core.People
 import com.ohansoftwares.ohancontacts.core.Person
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +35,14 @@ class Model(private val context: Context, private val source: Source, private va
     var loaded by mutableStateOf(false)
         private set
     var query by mutableStateOf("")
+    var groups by mutableStateOf<List<Group>>(emptyList())
+        private set
+    /** The group the list is narrowed to, or null for everyone. */
+    var group by mutableStateOf<Group?>(null)
+    /** Duplicate sets you said are different people, by their ids, so they stay hidden. */
+    private val prefs = context.getSharedPreferences("contacts", Context.MODE_PRIVATE)
+    var notSame by mutableStateOf(prefs.getStringSet("notSame", emptySet())!!.toSet())
+        private set
     /**
      * The person whose page is open, as id and lookup key. Sync and Android's joining of
      * duplicates can change a contact's id at any moment; the lookup key still finds it.
@@ -47,7 +63,9 @@ class Model(private val context: Context, private val source: Source, private va
         val found = withContext(Dispatchers.IO) { runCatching { source.resolve(k.first, k.second) }.getOrNull() }
         openKey = found
     }
-    val shown: List<Person> get() = People.search(people, query)
+    val shown: List<Person> get() = People.search(group?.let { g -> people.filter { g.has(it) } } ?: people, query)
+    val duplicates: List<Duplicates.Match> get() = Duplicates.find(people).filter { key(it) !in notSame }
+    private fun key(m: Duplicates.Match) = m.people.map { it.lookup }.sorted().joinToString("|")
     val favourites: List<Person> get() = people.filter { it.starred }
 
     private var reloading: Job? = null
@@ -63,8 +81,10 @@ class Model(private val context: Context, private val source: Source, private va
         reloading?.cancel()
         reloading = scope.launch {
             if (debounce) delay(250)
-            val list = withContext(Dispatchers.IO) { runCatching { source.load() }.getOrDefault(people) }
+            val (list, gs) = withContext(Dispatchers.IO) { runCatching { source.load() }.getOrDefault(people) to runCatching { source.groups() }.getOrDefault(groups) }
             people = list
+            groups = gs
+            group = group?.let { g -> gs.firstOrNull { it.title == g.title } }
             loaded = true
             follow()
         }
@@ -83,15 +103,22 @@ class Model(private val context: Context, private val source: Source, private va
             val done = withContext(Dispatchers.IO) {
                 runCatching {
                     val raw = source.create(d) ?: error("no row")
-                    source.load() to source.contactOf(raw)
+                    source.contactOf(raw) ?: error("no contact")
                 }.onFailure { Log.w("OhanContacts", "create failed", it) }.getOrNull()
             }
-            if (done == null) note = "Couldn't save. Try again."
-            else { people = done.first; loaded = true; openKey = done.second; note = "Saved"; follow() }
+            if (done == null) { note = "Couldn't save. Try again."; return@launch }
+            // Open the new contact straight from the draft; the full reload catches up behind it.
+            val c = d.cleaned()
+            val made = Person(done.first, done.second, c.name.ifEmpty { c.phones.firstOrNull()?.number ?: c.emails.firstOrNull()?.address.orEmpty() },
+                c.phones, c.emails, added = System.currentTimeMillis(), birthday = Birthday.parse(c.birthday))
+            people = People.sorted(people + made)
+            openKey = done
+            note = "Saved"
+            reload()
         } else {
             // Show the change at once; the reload after saving confirms it.
             val c = d.cleaned()
-            people = People.sorted(people.map { if (it.id == existing.id) it.copy(name = c.name.ifEmpty { it.name }, phones = c.phones, emails = c.emails) else it })
+            people = People.sorted(people.map { if (it.id == existing.id) it.copy(name = c.name.ifEmpty { it.name }, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it })
             write("Saved") { source.update(existing, d) }
         }
     }
@@ -102,6 +129,94 @@ class Model(private val context: Context, private val source: Source, private va
         starWrite(p)
     }
     private fun starWrite(p: Person) = write(if (p.starred) "Removed from favourites" else "Added to favourites") { source.star(p, !p.starred) }
+
+    fun setGroup(p: Person, g: Group, on: Boolean) {
+        people = people.map { if (it.id == p.id) it.copy(groups = if (on) it.groups + g.ids.first() else it.groups - g.ids) else it }
+        write(if (on) "Added to ${g.title}" else "Removed from ${g.title}") { source.setGroup(p, g, on) }
+    }
+
+    fun createGroup(title: String) {
+        val t = title.trim()
+        if (t.isEmpty() || groups.any { it.title.equals(t, true) }) return
+        write("Made $t") { source.createGroup(t) }
+    }
+
+    fun merge(m: Duplicates.Match) = write("Merged ${m.people.size} into one") { source.merge(m.people) }
+
+    fun notTheSame(m: Duplicates.Match) {
+        notSame = notSame + key(m)
+        prefs.edit().putStringSet("notSame", notSame).apply()
+    }
+
+    /** Reads a .vcf the person picked and adds everyone in it. */
+    fun import(uri: Uri) = scope.launch {
+        val n = withContext(Dispatchers.IO) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                val drafts = VCard.read(text).filter { it.problem() == null }
+                // People already on the phone are left alone, so the same file can be opened twice.
+                val fresh = drafts.filterNot { Duplicates.already(it, people) }
+                fresh.forEach { source.create(it) }
+                fresh.size to drafts.size - fresh.size
+            }.onFailure { Log.w("OhanContacts", "import failed", it) }.getOrNull()
+        }
+        note = when {
+            n == null -> "Couldn't read that file"
+            n.first == 0 && n.second == 0 -> "No contacts in that file"
+            n.first == 0 -> "Everyone in that file is already here"
+            n.second == 0 -> if (n.first == 1) "Added 1 contact" else "Added ${n.first} contacts"
+            else -> "Added ${n.first}, ${n.second} already here"
+        }
+        reload()
+    }
+
+    /** A .vcf opened from another app, waiting for a yes: the file and how many people are in it. */
+    var incoming by mutableStateOf<Pair<Uri, Int>?>(null)
+
+    /** Reads a file opened from elsewhere and asks before adding anyone. */
+    fun peek(uri: Uri) = scope.launch {
+        val n = withContext(Dispatchers.IO) {
+            runCatching { VCard.read(context.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }).count { it.problem() == null } }
+                .onFailure { Log.w("OhanContacts", "peek failed", it) }.getOrNull()
+        }
+        when (n) { null -> note = "Couldn't read that file"; 0 -> note = "No contacts in that file"; else -> incoming = uri to n }
+    }
+
+    /** For phones with no file picker: saves the .vcf straight into Downloads. */
+    fun exportToDownloads(name: String, who: List<Person>) = scope.launch {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/x-vcard")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val cr = context.contentResolver
+                val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+                cr.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who).toByteArray(Charsets.UTF_8)) }
+                cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            }.onFailure { Log.w("OhanContacts", "download save failed", it) }.isSuccess
+        }
+        note = if (ok) "Saved ${who.size} to Downloads" else "Couldn't save the file"
+    }
+
+    /** Writes everyone, or one group, to a .vcf where the person chose. */
+    fun export(uri: Uri, who: List<Person>) = scope.launch {
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who).toByteArray(Charsets.UTF_8)) } }.isSuccess
+        }
+        note = if (ok) "Saved ${who.size} contacts" else "Couldn't save the file"
+    }
+
+    /** Sends one contact as a .vcf through whatever app the person picks. */
+    fun share(p: Person) {
+        val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val f = File(dir, (p.name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim().ifEmpty { "Contact" }) + ".vcf")
+        f.writeText(VCard.write(p))
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
+        val send = Intent(Intent.ACTION_SEND).setType("text/x-vcard").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        go(Intent.createChooser(send, "Share ${p.name}"))
+    }
 
     // Reaching people. Calls go through the dialer, so this app never dials by itself.
     fun call(number: String) = go(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))))

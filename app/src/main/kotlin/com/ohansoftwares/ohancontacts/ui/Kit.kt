@@ -2,6 +2,14 @@
 
 package com.ohansoftwares.ohancontacts.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -156,6 +164,9 @@ object Icons {
     const val PERSON = "M12 4a3.800 3.800 0 1 0 0.010 0zM4.500 20a7.500 7.500 0 0 1 15 0"
     const val BACK10 = "M11.500 6.500 6 12l5.500 5.500M18 6.500 12.500 12l5.500 5.500"
     const val AHEAD10 = "M12.500 6.500 18 12l-5.500 5.500M6 6.500 11.500 12 6 17.500"
+    const val CAKE = "M5 20.500h14v-7H5zM5 16.500c2 1.200 3.500-1.200 5 0s3 1.200 4.500 0 3-1.200 4.500 0M12 13.500v-3M12 7.500v0.01"
+    const val DOWNLOAD = "M12 3.500V15M7.500 10.500 12 15l4.500-4.500M5 12.500V20h14v-7.500"
+    const val TAG = "M4 4h7.500l8.500 8.500-7.500 7.500L4 11.500zM8.500 8.500v0.01"
     const val BACKSPACE = "M8.500 5.500H20v13H8.500L3 12zM11.500 9.500l5 5M16.500 9.500l-5 5"
 }
 
@@ -216,9 +227,9 @@ fun Pill(text: String, modifier: Modifier = Modifier, dark: Boolean = false, dan
     val bg = when { danger -> Red; dark -> Raised; else -> White }
     Box(
         modifier.press(enabled = enabled, onClick = onClick).background(bg, CircleShape).alpha(if (enabled) 1f else 0.4f)
-            .padding(horizontal = 24.dp, vertical = 15.dp),
+            .padding(horizontal = 18.dp, vertical = 15.dp),
         contentAlignment = Alignment.Center,
-    ) { Say(text, color = if (dark || danger) White else Black, weight = 500) }
+    ) { Say(text, color = if (dark || danger) White else Black, weight = 500, lines = 1) }
 }
 
 /** A choice among a few, as a row of pills; the chosen one is white. */
@@ -303,14 +314,19 @@ fun BoxScope.Panel(open: Boolean, onClose: () -> Unit, title: String? = null, co
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, keyboard: KeyboardType = KeyboardType.Text,
-    lead: String? = null, single: Boolean = true, onDone: (() -> Unit)? = null,
+    lead: String? = null, single: Boolean = true, onDone: (() -> Unit)? = null, autoFocus: Boolean = false,
 ) {
+    // With autoFocus the keyboard comes up with the text selected, so typing replaces it.
+    var tfv by remember { mutableStateOf(TextFieldValue(value, if (autoFocus) TextRange(0, value.length) else TextRange(value.length))) }
+    if (tfv.text != value) tfv = TextFieldValue(value, TextRange(value.length))
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (autoFocus) { delay(280); runCatching { focus.requestFocus() } } }
     Row(modifier.fillMaxWidth().clip(CircleShape).background(Raised).padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (lead != null) { Icon(lead, size = 20.dp, color = Grey); Spacer(Modifier.width(10.dp)) }
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Say(hint, color = Faint, size = 16.sp)
             BasicTextField(
-                value, onChange, Modifier.fillMaxWidth(), singleLine = single,
+                tfv, { tfv = it; if (it.text != value) onChange(it.text) }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = single,
                 textStyle = TextStyle(color = White, fontFamily = Grotesk, fontSize = 16.sp),
                 cursorBrush = SolidColor(Red),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = if (onDone != null) ImeAction.Done else ImeAction.Default),

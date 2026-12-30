@@ -11,10 +11,16 @@ import android.os.Looper
 import android.provider.ContactsContract.CommonDataKinds.Email as CEmail
 import android.provider.ContactsContract.CommonDataKinds.Phone as CPhone
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
+import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.GroupMembership
+import android.provider.ContactsContract.AggregationExceptions
+import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
+import com.ohansoftwares.ohancontacts.core.Birthday
 import com.ohansoftwares.ohancontacts.core.Draft
+import com.ohansoftwares.ohancontacts.core.Group
 import com.ohansoftwares.ohancontacts.core.Email
 import com.ohansoftwares.ohancontacts.core.People
 import com.ohansoftwares.ohancontacts.core.Person
@@ -32,6 +38,11 @@ interface Source {
     fun update(p: Person, d: Draft)
     fun delete(p: Person)
     fun star(p: Person, on: Boolean)
+    fun groups(): List<Group> = emptyList()
+    fun createGroup(title: String) {}
+    fun setGroup(p: Person, g: Group, on: Boolean) {}
+    /** Joins people into one contact, the way Android links duplicates. Nothing is deleted. */
+    fun merge(people: List<Person>) {}
     fun watch(onChange: () -> Unit) {}
     fun unwatch() {}
 }
@@ -61,6 +72,14 @@ class PhoneContacts(context: Context) : Source {
                 if (list.none { it.address.equals(a, true) }) list += Email(a, CEmail.getTypeLabel(res, c.getInt(2), c.getString(3)).toString())
             }
         }
+        val birthdays = HashMap<Long, Birthday>()
+        cr.query(Data.CONTENT_URI, arrayOf(Event.CONTACT_ID, Event.START_DATE), "${Data.MIMETYPE}=? AND ${Event.TYPE}=?", arrayOf(Event.CONTENT_ITEM_TYPE, Event.TYPE_BIRTHDAY.toString()), null)?.use { c ->
+            while (c.moveToNext()) Birthday.parse(c.getString(1) ?: "")?.let { birthdays.putIfAbsent(c.getLong(0), it) }
+        }
+        val groups = HashMap<Long, MutableSet<Long>>()
+        cr.query(Data.CONTENT_URI, arrayOf(GroupMembership.CONTACT_ID, GroupMembership.GROUP_ROW_ID), "${Data.MIMETYPE}=?", arrayOf(GroupMembership.CONTENT_ITEM_TYPE), null)?.use { c ->
+            while (c.moveToNext()) groups.getOrPut(c.getLong(0)) { mutableSetOf() } += c.getLong(1)
+        }
         val out = ArrayList<Person>()
         cr.query(
             Contacts.CONTENT_URI,
@@ -71,7 +90,7 @@ class PhoneContacts(context: Context) : Source {
                 val id = c.getLong(0)
                 val ps = phones[id].orEmpty(); val es = emails[id].orEmpty()
                 val name = c.getString(2)?.takeIf { it.isNotBlank() } ?: ps.firstOrNull()?.number ?: es.firstOrNull()?.address ?: continue
-                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5))
+                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5), birthdays[id], groups[id].orEmpty())
             }
         }
         return People.sorted(out)
@@ -123,6 +142,8 @@ class PhoneContacts(context: Context) : Source {
         // Name: replace on every raw contact, so the merged name changes everywhere.
         ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
             .withSelection("${Data.CONTACT_ID}=? AND ${Data.MIMETYPE} IN (?,?,?)", arrayOf(p.id.toString(), StructuredName.CONTENT_ITEM_TYPE, CPhone.CONTENT_ITEM_TYPE, CEmail.CONTENT_ITEM_TYPE)).build()
+        ops += ContentProviderOperation.newDelete(Data.CONTENT_URI)
+            .withSelection("${Data.CONTACT_ID}=? AND ${Data.MIMETYPE}=? AND ${Event.TYPE}=?", arrayOf(p.id.toString(), Event.CONTENT_ITEM_TYPE, Event.TYPE_BIRTHDAY.toString())).build()
         if (c.name.isNotEmpty()) ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValue(Data.RAW_CONTACT_ID, raw)
             .withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE).withValue(StructuredName.DISPLAY_NAME, c.name).build()
         rows(c, raw).forEach { ops += it }
@@ -139,7 +160,9 @@ class PhoneContacts(context: Context) : Source {
             val t = emailType(it.label)
             start().withValue(Data.MIMETYPE, CEmail.CONTENT_ITEM_TYPE).withValue(CEmail.ADDRESS, it.address).withValue(CEmail.TYPE, t)
                 .withValue(CEmail.LABEL, if (t == CEmail.TYPE_CUSTOM) it.label else null).build()
-        }
+        } + listOfNotNull(Birthday.parse(c.birthday)?.let {
+            start().withValue(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE).withValue(Event.TYPE, Event.TYPE_BIRTHDAY).withValue(Event.START_DATE, it.stored()).build()
+        })
     }
 
     private fun phoneType(l: String) = when (l.lowercase()) {
@@ -158,6 +181,71 @@ class PhoneContacts(context: Context) : Source {
         cr.update(ContentUris.withAppendedId(Contacts.CONTENT_URI, p.id), android.content.ContentValues().apply { put(Contacts.STARRED, if (on) 1 else 0) }, null, null)
     }
 
+    private fun raws(p: Person): List<Triple<Long, String?, String?>> =
+        cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME), "${RawContacts.CONTACT_ID}=? AND ${RawContacts.DELETED}=0", arrayOf(p.id.toString()), null)?.use {
+            buildList { while (it.moveToNext()) add(Triple(it.getLong(0), it.getString(1), it.getString(2))) }
+        }.orEmpty()
+
+    override fun groups(): List<Group> {
+        val byTitle = LinkedHashMap<String, MutableSet<Long>>()
+        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID, Groups.TITLE, Groups.SYSTEM_ID, Groups.AUTO_ADD, Groups.GROUP_IS_READ_ONLY),
+            "${Groups.DELETED}=0", null, "${Groups.TITLE} COLLATE NOCASE")?.use { c ->
+            while (c.moveToNext()) {
+                val title = c.getString(1)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                // Skip the account's built-in "My Contacts" and "Starred" style groups.
+                if (c.getString(2) != null || c.getInt(3) == 1) continue
+                // Read-only groups (like Google's "Starred in Android") can't take members from here.
+                if (c.getInt(4) == 1 || title.startsWith("Starred in", ignoreCase = true)) continue
+                byTitle.getOrPut(title) { mutableSetOf() } += c.getLong(0)
+            }
+        }
+        return byTitle.map { Group(it.key, it.value) }
+    }
+
+    override fun createGroup(title: String) {
+        val (type, name) = defaultAccount()
+        cr.insert(Groups.CONTENT_URI, android.content.ContentValues().apply {
+            put(Groups.TITLE, title); put(Groups.GROUP_VISIBLE, 1)
+            put(Groups.ACCOUNT_TYPE, type); put(Groups.ACCOUNT_NAME, name)
+        })
+    }
+
+    override fun setGroup(p: Person, g: Group, on: Boolean) {
+        if (!on) {
+            cr.delete(Data.CONTENT_URI, "${Data.CONTACT_ID}=? AND ${Data.MIMETYPE}=? AND ${GroupMembership.GROUP_ROW_ID} IN (${g.ids.joinToString(",")})",
+                arrayOf(p.id.toString(), GroupMembership.CONTENT_ITEM_TYPE))
+            return
+        }
+        // A membership row joins a raw contact to a group of the same account.
+        val accounts = HashMap<Long, Pair<String?, String?>>()
+        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID, Groups.ACCOUNT_TYPE, Groups.ACCOUNT_NAME), "${Groups._ID} IN (${g.ids.joinToString(",")})", null, null)?.use {
+            while (it.moveToNext()) accounts[it.getLong(0)] = it.getString(1) to it.getString(2)
+        }
+        val rs = raws(p)
+        val pair = rs.firstNotNullOfOrNull { r -> accounts.entries.firstOrNull { it.value == (r.second to r.third) }?.let { r.first to it.key } }
+        val (raw, group) = pair ?: run {
+            // None of this person's accounts has the group yet: make it in theirs.
+            val r = rs.firstOrNull() ?: return
+            val uri = cr.insert(Groups.CONTENT_URI, android.content.ContentValues().apply {
+                put(Groups.TITLE, g.title); put(Groups.GROUP_VISIBLE, 1); put(Groups.ACCOUNT_TYPE, r.second); put(Groups.ACCOUNT_NAME, r.third)
+            }) ?: return
+            r.first to ContentUris.parseId(uri)
+        }
+        cr.insert(Data.CONTENT_URI, android.content.ContentValues().apply {
+            put(Data.RAW_CONTACT_ID, raw); put(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE); put(GroupMembership.GROUP_ROW_ID, group)
+        })
+    }
+
+    override fun merge(people: List<Person>) {
+        val all = people.map { raws(it).map { r -> r.first } }
+        val first = all.firstOrNull()?.firstOrNull() ?: return
+        val ops = ArrayList<ContentProviderOperation>()
+        for (other in all.drop(1).flatten()) ops += ContentProviderOperation.newUpdate(AggregationExceptions.CONTENT_URI)
+            .withValue(AggregationExceptions.TYPE, AggregationExceptions.TYPE_KEEP_TOGETHER)
+            .withValue(AggregationExceptions.RAW_CONTACT_ID1, first).withValue(AggregationExceptions.RAW_CONTACT_ID2, other).build()
+        if (ops.isNotEmpty()) cr.applyBatch("com.android.contacts", ops)
+    }
+
     override fun watch(onChange: () -> Unit) {
         val o = object : ContentObserver(Handler(Looper.getMainLooper())) { override fun onChange(selfChange: Boolean) = onChange() }
         cr.registerContentObserver(Contacts.CONTENT_URI, true, o)
@@ -171,16 +259,18 @@ class PhoneContacts(context: Context) : Source {
 class DemoContacts : Source {
     private var next = 100L
     private val list = mutableListOf(
-        Person(1, "1", "Amani Otieno", listOf(Phone("+254 712 345 678"), Phone("+254 20 555 0101", "Work")), listOf(Email("amani@example.com")), starred = true),
-        Person(2, "2", "Brian Kiprono", listOf(Phone("+254 733 444 555"))),
-        Person(3, "3", "Chebet Langat", listOf(Phone("+254 701 222 333")), starred = true),
+        Person(1, "1", "Amani Otieno", listOf(Phone("+254 712 345 678"), Phone("+254 20 555 0101", "Work")), listOf(Email("amani@example.com")), starred = true,
+            birthday = demoDay(3, 1994), groups = setOf(901L, 902L)),
+        Person(2, "2", "Brian Kiprono", listOf(Phone("+254 733 444 555")), groups = setOf(902L)),
+        Person(3, "3", "Chebet Langat", listOf(Phone("+254 701 222 333")), starred = true, birthday = demoDay(0, 1998), groups = setOf(901L)),
+        Person(22, "22", "Brian K.", listOf(Phone("0733 444555"))),
         Person(4, "4", "Daniel Mwangi", listOf(Phone("+254 722 100 200"))),
-        Person(5, "5", "Esther Achieng", listOf(Phone("+254 711 900 800")), listOf(Email("esther@example.com"))),
+        Person(5, "5", "Esther Achieng", listOf(Phone("+254 711 900 800")), listOf(Email("esther@example.com")), birthday = demoDay(12, null)),
         Person(6, "6", "Faith Njeri", listOf(Phone("+254 799 111 222")), starred = true),
         Person(7, "7", "George Odhiambo", listOf(Phone("+254 700 333 444"))),
         Person(8, "8", "Halima Abdi", listOf(Phone("+254 745 666 777"))),
         Person(9, "9", "Ian Kamau", listOf(Phone("+254 768 121 343"))),
-        Person(10, "10", "Joy Wairimu", listOf(Phone("+254 790 565 787")), starred = true),
+        Person(10, "10", "Joy Wairimu", listOf(Phone("+254 790 565 787")), starred = true, birthday = demoDay(40, 2001), groups = setOf(901L)),
         Person(11, "11", "Kevin Mutua", listOf(Phone("+254 713 909 808"))),
         Person(12, "12", "Lilian Chepkoech", listOf(Phone("+254 724 232 454"))),
         Person(13, "13", "Moses Kiptoo", listOf(Phone("+254 735 676 898"))),
@@ -195,12 +285,31 @@ class DemoContacts : Source {
     )
     private var listener: (() -> Unit)? = null
 
+    private var groupList = mutableListOf(Group("Family", setOf(901L)), Group("Work", setOf(902L)))
+
     override fun load() = People.sorted(list.toList())
-    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails); listener?.invoke(); return id }
+    override fun groups() = groupList.toList()
+    override fun createGroup(title: String) { groupList += Group(title, setOf(next++)); listener?.invoke() }
+    override fun setGroup(p: Person, g: Group, on: Boolean) {
+        list.replaceAll { if (it.id == p.id) it.copy(groups = if (on) it.groups + g.ids.first() else it.groups - g.ids) else it }; listener?.invoke()
+    }
+    override fun merge(people: List<Person>) {
+        val keep = people.first()
+        val rest = people.drop(1)
+        list.replaceAll { if (it.id == keep.id) it.copy(phones = (it.phones + rest.flatMap { r -> r.phones }).distinctBy { p -> People.digits(p.number).takeLast(9) }) else it }
+        list.removeAll { r -> rest.any { it.id == r.id } }; listener?.invoke()
+    }
+    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails, birthday = Birthday.parse(c.birthday)); listener?.invoke(); return id }
     override fun contactOf(raw: Long) = raw to "$raw"
-    override fun update(p: Person, d: Draft) { val c = d.cleaned(); list.replaceAll { if (it.id == p.id) it.copy(name = c.name, phones = c.phones, emails = c.emails) else it }; listener?.invoke() }
+    override fun update(p: Person, d: Draft) { val c = d.cleaned(); list.replaceAll { if (it.id == p.id) it.copy(name = c.name, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it }; listener?.invoke() }
     override fun delete(p: Person) { list.removeAll { it.id == p.id }; listener?.invoke() }
     override fun star(p: Person, on: Boolean) { list.replaceAll { if (it.id == p.id) it.copy(starred = on) else it }; listener?.invoke() }
     override fun watch(onChange: () -> Unit) { listener = onChange }
     override fun unwatch() { listener = null }
+}
+
+/** A demo birthday [inDays] from today, so the screenshots always show some coming up. */
+private fun demoDay(inDays: Long, year: Int?): Birthday {
+    val d = java.time.LocalDate.now().plusDays(inDays)
+    return Birthday(d.monthValue, d.dayOfMonth, year)
 }

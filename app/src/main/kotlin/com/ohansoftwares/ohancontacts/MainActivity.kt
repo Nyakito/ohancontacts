@@ -41,6 +41,15 @@ class MainActivity : ComponentActivity() {
         allowed = demo || has(Manifest.permission.READ_CONTACTS)
         if (allowed) model.start() else request()
         setContent { if (allowed) App(model) else Permission(refused, ::request) }
+        opened(intent)
+    }
+
+    // A .vcf opened from a files app, a chat or an email lands here.
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); opened(intent) }
+
+    private fun opened(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        intent.data?.let(model::peek)
     }
 
     private fun request() {

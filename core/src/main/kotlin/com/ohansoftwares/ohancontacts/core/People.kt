@@ -15,7 +15,15 @@ data class Person(
     val starred: Boolean = false,
     val photo: String? = null,
     val added: Long = 0,
+    val birthday: Birthday? = null,
+    /** The groups (labels) this person is in, by id. */
+    val groups: Set<Long> = emptySet(),
 )
+
+/** A label such as "Family". The same title in two accounts is one group here, with both ids. */
+data class Group(val title: String, val ids: Set<Long>) {
+    fun has(p: Person) = p.groups.any { it in ids }
+}
 
 /** Searching, sorting and grouping the list. Plain Kotlin, so it is tested without a phone. */
 object People {
@@ -105,12 +113,15 @@ data class Draft(
     val name: String = "",
     val phones: List<Phone> = listOf(Phone("")),
     val emails: List<Email> = emptyList(),
+    /** As typed in the edit panel; [Birthday.parse] reads it. */
+    val birthday: String = "",
 ) {
     /** The draft with blank rows removed and text trimmed. */
     fun cleaned() = Draft(
         name.trim().replace(Regex("\\s+"), " "),
         phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
         emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
+        birthday.trim(),
     )
 
     /** Why it can't be saved yet, in words, or null when it can. */
@@ -119,10 +130,11 @@ data class Draft(
         if (c.name.isEmpty() && c.phones.isEmpty() && c.emails.isEmpty()) return "Add a name or a number"
         c.emails.firstOrNull { !Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+").matches(it.address) }?.let { return "Check the email ${it.address}" }
         c.phones.firstOrNull { People.digits(it.number).length < 3 }?.let { return "Check the number ${it.number}" }
+        if (c.birthday.isNotEmpty() && Birthday.parse(c.birthday) == null) return "Write the birthday like 14 March or 14 March 1990"
         return null
     }
 
     companion object {
-        fun of(p: Person) = Draft(p.name, p.phones.ifEmpty { listOf(Phone("")) }, p.emails)
+        fun of(p: Person) = Draft(p.name, p.phones.ifEmpty { listOf(Phone("")) }, p.emails, p.birthday?.words() ?: "")
     }
 }

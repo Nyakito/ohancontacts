@@ -3,6 +3,8 @@ package com.ohansoftwares.ohancontacts.ui
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -80,6 +82,18 @@ fun App(model: Model) {
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Person?>(null) }
     var choose by remember { mutableStateOf<Pair<Person, String>?>(null) } // person and action, when they have several numbers
+    var tools by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<String?>(null) } // "birthdays" or "duplicates"
+    var newGroup by remember { mutableStateOf(false) }
+    var labels by remember { mutableStateOf<Person?>(null) }
+    var sharing by remember { mutableStateOf<Person?>(null) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::import) }
+    // Some phones ship without the system file picker; a file manager can still answer GET_CONTENT.
+    val getFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(model::import) }
+    val everyone = { model.group?.let { g -> model.people.filter { p -> g.has(p) } } ?: model.people }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-vcard")) { uri ->
+        uri?.let { model.export(it, everyone()) }
+    }
     LaunchedEffect(model.note) { if (model.note != null) { delay(1600); model.note = null } }
 
     Box(Modifier.fillMaxSize().background(Black)) {
@@ -91,10 +105,18 @@ fun App(model: Model) {
             },
             contentKey = { it?.id },
         ) { p ->
-            if (p == null) ListPage(model, onAdd = { creating = true })
-            else PersonPage(model, p, onEdit = { editing = p }, onDelete = { deleting = p }, onChoose = { a -> choose = p to a })
+            if (p == null) ListPage(model, onAdd = { creating = true }, onTools = { tools = true })
+            else PersonPage(model, p, onEdit = { editing = p }, onDelete = { deleting = p }, onChoose = { a -> choose = p to a }, onLabels = { labels = p }, onShare = { sharing = p })
         }
         if (model.isOpen) BackHandler { model.close() }
+
+        AnimatedVisibility(page != null && !model.isOpen, enter = slideInHorizontally { it / 3 } + fadeIn(), exit = slideOutHorizontally { it / 3 } + fadeOut()) {
+            when (page) {
+                "birthdays" -> BirthdaysPage(model) { page = null }
+                "duplicates" -> DuplicatesPage(model) { page = null }
+            }
+        }
+        if (page != null && !model.isOpen) BackHandler { page = null }
 
         AnimatedVisibility(
             model.note != null, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp),
@@ -116,6 +138,43 @@ fun App(model: Model) {
                 Pill("Delete", Modifier.weight(1f), danger = true) { p?.let(model::delete); deleting = null }
             }
         }
+        Panel(tools, onClose = { tools = false }) {
+            Tools(model,
+                onBirthdays = { tools = false; page = "birthdays" },
+                onDuplicates = { tools = false; page = "duplicates" },
+                onImport = {
+                    tools = false
+                    runCatching { pickFile.launch(arrayOf("text/x-vcard", "text/vcard", "text/directory", "text/plain", "application/octet-stream")) }
+                        // Text only: "*/*" can land in the photo picker, which is no use for a .vcf.
+                        .recoverCatching { getFile.launch("text/*") }
+                        .onFailure { model.note = "Open a .vcf from your files app to add it" }
+                },
+                onExport = {
+                    tools = false
+                    val name = (model.group?.title ?: "Contacts") + ".vcf"
+                    runCatching { saveFile.launch(name) }.onFailure { model.exportToDownloads(name, everyone()) }
+                },
+                onNewGroup = { tools = false; newGroup = true })
+        }
+        Panel(model.incoming != null, onClose = { model.incoming = null }, title = "Add contacts?") {
+            val (uri, n) = model.incoming ?: (null to 0)
+            Say(if (n == 1) "1 contact in this file will be added to your phone." else "$n contacts in this file will be added to your phone.", color = Grey)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("Not now", Modifier.weight(1f), dark = true) { model.incoming = null }
+                Pill("Add", Modifier.weight(1f)) { uri?.let(model::import); model.incoming = null }
+            }
+        }
+        Panel(labels != null, onClose = { labels = null }, title = "Groups") {
+            val p = labels?.let { l -> model.people.firstOrNull { it.id == l.id } ?: l }
+            if (p != null) Labels(model, p, onNewGroup = { newGroup = true })
+        }
+        Panel(newGroup, onClose = { newGroup = false }, title = "New group") {
+            if (newGroup) NewGroup { model.createGroup(it); newGroup = false }
+        }
+        Panel(sharing != null, onClose = { sharing = null }, title = sharing?.name) {
+            sharing?.let { p -> ShareCard(p) { model.share(p); sharing = null } }
+        }
         Panel(choose != null, onClose = { choose = null }, title = when (choose?.second) { "call" -> "Call"; "message" -> "Message"; else -> "WhatsApp" }) {
             val (p, action) = choose ?: (null to "")
             p?.phones?.forEach { ph ->
@@ -136,14 +195,14 @@ private data class One(val p: Person) : Row_ { override val key = "p${p.id}" }
 private data object Favs : Row_ { override val key = "favs" }
 
 @Composable
-private fun ListPage(model: Model, onAdd: () -> Unit) {
+private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val searching = model.query.isNotBlank()
     val shown = model.shown
-    val rows = remember(shown, searching, model.favourites) {
+    val rows = remember(shown, searching, model.favourites, model.group) {
         buildList<Row_> {
-            if (!searching && model.favourites.isNotEmpty()) add(Favs)
+            if (!searching && model.group == null && model.favourites.isNotEmpty()) add(Favs)
             var last = ""
             for (p in shown) {
                 val s = People.section(p.name)
@@ -162,12 +221,16 @@ private fun ListPage(model: Model, onAdd: () -> Unit) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 DotText("Contacts", Modifier.weight(1f), size = 30.sp)
                 if (model.loaded) Say("${model.people.size}", color = Faint, size = 14.sp)
+                Spacer(Modifier.width(12.dp))
+                RoundButton(Icons.MORE, "Birthdays, duplicates, import and export", size = 44.dp, onClick = onTools)
             }
             Field(model.query, { model.query = it }, "Search names, numbers, email", Modifier.padding(horizontal = 16.dp), lead = Icons.SEARCH)
+            GroupChips(model)
             Spacer(Modifier.height(8.dp))
             when {
                 !model.loaded -> {}
                 model.people.isEmpty() -> Empty("NO ONE YET", "Tap + to add your first contact.")
+                shown.isEmpty() && model.group != null && !searching -> Empty("EMPTY GROUP", "Add people to ${model.group!!.title} from their page.")
                 shown.isEmpty() -> Empty("NO MATCH", "No one matches “${model.query.trim()}”.")
                 else -> LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp, end = 28.dp)) {
                     items(rows, key = { it.key }) { r ->
@@ -180,7 +243,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit) {
                 }
             }
         }
-        if (!searching && model.people.size > 12) {
+        if (!searching && model.group == null && model.people.size > 12) {
             Scroller(People.letters(model.people), Modifier.align(Alignment.CenterEnd).padding(top = 160.dp, bottom = 120.dp)) { letter ->
                 letterAt[letter]?.let { scope.launch { state.scrollToItem(it) } }
             }
@@ -256,13 +319,15 @@ private fun Scroller(letters: List<String>, modifier: Modifier, onLetter: (Strin
 // ---------- One person ----------
 
 @Composable
-private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: () -> Unit, onChoose: (String) -> Unit) {
+private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: () -> Unit, onChoose: (String) -> Unit, onLabels: () -> Unit, onShare: () -> Unit) {
     val first = p.phones.firstOrNull()
     fun reach(action: String, single: (String) -> Unit) { if (p.phones.size > 1) onChoose(action) else first?.let { single(it.number) } }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.BACK, "Back", size = 44.dp) { model.close() }
             Spacer(Modifier.weight(1f))
+            RoundButton(Icons.SHARE, "Share", size = 44.dp, onClick = onShare)
+            Spacer(Modifier.width(8.dp))
             RoundButton(Icons.STAR, if (p.starred) "Remove from favourites" else "Add to favourites", size = 44.dp, on = p.starred) { model.star(p) }
             Spacer(Modifier.width(8.dp))
             RoundButton(Icons.EDIT, "Edit", size = 44.dp, onClick = onEdit)
@@ -303,6 +368,21 @@ private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: ()
             }
             Spacer(Modifier.height(18.dp))
         }
+        p.birthday?.let { b ->
+            val today = java.time.LocalDate.now()
+            val inDays = b.daysUntil(today)
+            Caption("Birthday", Modifier.padding(start = 28.dp, bottom = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).card().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Say(b.words(), size = 17.sp)
+                    Say(listOfNotNull(b.turns(today)?.let { "Turns $it" }, when (inDays) { 0 -> "today"; 1 -> "tomorrow"; else -> "in $inDays days" }).joinToString(" "), size = 13.sp, color = if (inDays <= 7) White else Grey)
+                }
+                Icon(Icons.CAKE, color = if (inDays == 0) White else Faint)
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+        GroupLine(model.groups, p, onLabels)
+        Spacer(Modifier.height(18.dp))
         Say("Hold a number to copy it.", Modifier.fillMaxWidth(), size = 13.sp, color = Faint, align = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         Pill("Delete contact", Modifier.fillMaxWidth().padding(horizontal = 16.dp), dark = true, onClick = onDelete)
@@ -345,7 +425,8 @@ private fun Editor(start: Draft, onSave: (Draft) -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 600.dp)) {
         Caption("Name", Modifier.padding(start = 6.dp, bottom = 8.dp))
-        Field(d.name, { d = d.copy(name = it); problem = null }, "Full name")
+        // A new contact starts typing straight into the name.
+        Field(d.name, { d = d.copy(name = it); problem = null }, "Full name", autoFocus = start.name.isEmpty() && start.phones.all { it.number.isEmpty() })
         Spacer(Modifier.height(16.dp))
         Caption("Phone", Modifier.padding(start = 6.dp, bottom = 8.dp))
         d.phones.forEachIndexed { i, ph ->
@@ -364,6 +445,9 @@ private fun Editor(start: Draft, onSave: (Draft) -> Unit) {
             }
         }
         Say("+ Add an email", Modifier.press(sink = 0.97f) { d = d.copy(emails = d.emails + Email("")) }.padding(6.dp), color = Grey, size = 14.sp)
+        Spacer(Modifier.height(12.dp))
+        Caption("Birthday", Modifier.padding(start = 6.dp, bottom = 8.dp))
+        Field(d.birthday, { d = d.copy(birthday = it); problem = null }, "Like 14 March, or 14 March 1990")
         Spacer(Modifier.height(16.dp))
         problem?.let { Say(it, color = Red, size = 14.sp, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)) }
         Pill("Save", Modifier.fillMaxWidth()) { val why = d.problem(); if (why != null) problem = why else onSave(d) }
