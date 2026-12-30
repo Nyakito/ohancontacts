@@ -3,6 +3,10 @@
 **Your phone's contacts, fast and calm.** Search by any name, number or email, jump through the alphabet on a dot-matrix scroller, and call, text or mail in one tap. Keep the list tidy with duplicate merging, groups, birthdays and vCard files, and hand a contact over as a QR code. It works on the contacts already on your phone, so nothing has to be imported. No internet.
 
 <p align="center">
+  <a href="https://github.com/Nyakito/ohancontacts/releases/latest/download/OhanContacts.apk"><b>Download OhanContacts (APK)</b></a> · <a href="https://github.com/Nyakito/ohancontacts/releases/latest">What's new</a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/list.png" width="23%" alt="Favourites and the A to Z list" />
   <img src="docs/screenshots/search.png" width="23%" alt="Search matching inside names and emails" />
   <img src="docs/screenshots/contact.png" width="23%" alt="A contact's page" />
@@ -77,7 +81,7 @@ Each phase ships as its own release, and each item is ticked off as it lands.
 
 You need an Android phone running **Android 10 or newer**.
 
-1. Download `OhanContacts-<version>.apk` from the [latest release](https://github.com/Nyakito/ohancontacts/releases/latest) on your phone.
+1. On your phone, tap **[Download OhanContacts.apk](https://github.com/Nyakito/ohancontacts/releases/latest/download/OhanContacts.apk)**. It's always the newest version.
 2. Open it, allow installs from your browser or file manager when Android asks, and tap **Install**.
 3. Open OhanContacts and tap **Allow access**.
 
