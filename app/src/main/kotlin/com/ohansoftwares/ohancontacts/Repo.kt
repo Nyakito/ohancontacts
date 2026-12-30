@@ -101,13 +101,35 @@ class PhoneContacts(context: Context) : Source {
         val (type, name) = defaultAccount()
         val ops = arrayListOf(
             ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
-                .withValue(RawContacts.ACCOUNT_TYPE, type).withValue(RawContacts.ACCOUNT_NAME, name).build(),
+                .withValue(RawContacts.ACCOUNT_TYPE, type).withValue(RawContacts.ACCOUNT_NAME, name)
+                .withValue(RawContacts.STARRED, if (c.starred) 1 else 0).build(),
         )
         if (c.name.isNotEmpty()) ops += ContentProviderOperation.newInsert(Data.CONTENT_URI).withValueBackReference(Data.RAW_CONTACT_ID, 0)
             .withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE).withValue(StructuredName.DISPLAY_NAME, c.name).build()
         rows(c, null).forEach { ops += it }
         val result = cr.applyBatch("com.android.contacts", ops)
-        return result.firstOrNull()?.uri?.let { ContentUris.parseId(it) }
+        val raw = result.firstOrNull()?.uri?.let { ContentUris.parseId(it) }
+        if (raw != null && c.groups.isNotEmpty()) runCatching { join(raw, type, name, c.groups) }
+        return raw
+    }
+
+    /** Restoring a backup: puts a new contact back in its groups, making any the account lacks. */
+    private fun join(raw: Long, type: String?, name: String?, titles: List<String>) {
+        val sel = (if (type == null) "${Groups.ACCOUNT_TYPE} IS NULL" else "${Groups.ACCOUNT_TYPE}=?") + " AND " +
+            (if (name == null) "${Groups.ACCOUNT_NAME} IS NULL" else "${Groups.ACCOUNT_NAME}=?") + " AND ${Groups.DELETED}=0"
+        val args = listOfNotNull(type, name).toTypedArray()
+        val have = HashMap<String, Long>()
+        cr.query(Groups.CONTENT_URI, arrayOf(Groups._ID, Groups.TITLE), sel, args, null)?.use {
+            while (it.moveToNext()) it.getString(1)?.let { t -> have.putIfAbsent(t.lowercase(), it.getLong(0)) }
+        }
+        for (t in titles) {
+            val id = have[t.lowercase()] ?: cr.insert(Groups.CONTENT_URI, android.content.ContentValues().apply {
+                put(Groups.TITLE, t); put(Groups.GROUP_VISIBLE, 1); put(Groups.ACCOUNT_TYPE, type); put(Groups.ACCOUNT_NAME, name)
+            })?.let { ContentUris.parseId(it) }?.also { have[t.lowercase()] = it } ?: continue
+            cr.insert(Data.CONTENT_URI, android.content.ContentValues().apply {
+                put(Data.RAW_CONTACT_ID, raw); put(Data.MIMETYPE, GroupMembership.CONTENT_ITEM_TYPE); put(GroupMembership.GROUP_ROW_ID, id)
+            })
+        }
     }
 
     override fun contactOf(raw: Long): Pair<Long, String>? {
@@ -299,7 +321,7 @@ class DemoContacts : Source {
         list.replaceAll { if (it.id == keep.id) it.copy(phones = (it.phones + rest.flatMap { r -> r.phones }).distinctBy { p -> People.digits(p.number).takeLast(9) }) else it }
         list.removeAll { r -> rest.any { it.id == r.id } }; listener?.invoke()
     }
-    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails, birthday = Birthday.parse(c.birthday)); listener?.invoke(); return id }
+    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails, starred = c.starred, birthday = Birthday.parse(c.birthday)); listener?.invoke(); return id }
     override fun contactOf(raw: Long) = raw to "$raw"
     override fun update(p: Person, d: Draft) { val c = d.cleaned(); list.replaceAll { if (it.id == p.id) it.copy(name = c.name, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it }; listener?.invoke() }
     override fun delete(p: Person) { list.removeAll { it.id == p.id }; listener?.invoke() }

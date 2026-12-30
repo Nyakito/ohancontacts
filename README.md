@@ -12,11 +12,16 @@
   <img src="docs/screenshots/birthdays.png" width="23%" alt="Upcoming birthdays" />
   <img src="docs/screenshots/duplicates.png" width="23%" alt="Duplicates ready to merge" />
   <img src="docs/screenshots/share.png" width="23%" alt="A contact as a QR code" />
+  <img src="docs/screenshots/swipe.png" width="23%" alt="Swiping a contact right to call" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/widget.png" width="23%" alt="The favourites widget" />
+  <img src="docs/screenshots/reminders.png" width="23%" alt="Birthday reminders, backup and restore" />
 </p>
 
 <sub>Screenshots use made-up people.</sub>
 
-**Status: Phase 2 is out.** [Download the latest release](https://github.com/Nyakito/ohancontacts/releases/latest).
+**Status: all three phases are out.** [Download the latest release](https://github.com/Nyakito/ohancontacts/releases/latest).
 
 ## How to use it
 
@@ -26,10 +31,14 @@
 - If someone has several numbers, Call and Message ask which one.
 - New contacts are saved where your phone saves new contacts (Settings → Contacts → default account).
 - **Groups:** tap a chip under the search bar to show one group. On a contact's page, **Groups** adds or removes them. Make a new group from the **⋯** menu.
-- **⋯ menu:** upcoming birthdays, duplicates, a new group, import and export.
+- **Swipe a contact right to call, left to message.** The icon behind fills in when you've gone far enough; let go short of it and nothing happens. Calls open your dialer, so nothing dials by itself.
+- **Hold the app icon** to call one of your first four favourites.
+- **Widget:** long-press your home screen and add OhanContacts' Favourites. Tap a face to dial them.
+- **⋯ menu:** upcoming birthdays, birthday reminders, duplicates, a new group, backup and restore.
+- **Birthday reminders** put a note on your phone at 9:00 on the day, with Call and Message buttons. On HyperOS, turn on **Autostart** for OhanContacts so the note can arrive; the menu shows a card with a shortcut when it's off.
 - **Duplicates** are people with the same number (with or without the country code), email or name. **Merge** links them into one contact, the way Android does, and nothing is deleted. **Not the same** hides a pair for good.
-- **Export** saves everyone, or the group you're looking at, as one `.vcf` file any phone can read. Phones without a file picker get it in Downloads.
-- **Import** a `.vcf` from the ⋯ menu, or open one from your files app, a chat or an email. OhanContacts asks first, and skips people who are already on the phone.
+- **Back up** saves everyone, or the group you're looking at, as one dated `.vcf` file any phone can read. It keeps favourites and groups too, which other apps ignore and OhanContacts puts back. Phones without a file picker get it in Downloads.
+- **Restore or import** a `.vcf` from the ⋯ menu, or open one from your files app, a chat or an email. OhanContacts asks first, skips people who are already on the phone, and puts favourites and groups back. Google Contacts exports work too.
 - **Share** on a contact's page shows a QR code any phone camera can scan, or sends a `.vcf` through any app.
 
 ## Roadmap
@@ -56,11 +65,11 @@ Each phase ships as its own release, and each item is ticked off as it lands.
 
 ### Phase 3: closer to hand
 
-- [ ] Home-screen widget with your favourites.
-- [ ] App shortcuts: hold the icon to call a favourite.
-- [ ] Birthday reminders on the day.
-- [ ] Swipe a contact right to call, left to message.
-- [ ] Back up all contacts to one file and restore them.
+- [x] Home-screen widget with your favourites.
+- [x] App shortcuts: hold the icon to call a favourite.
+- [x] Birthday reminders on the day.
+- [x] Swipe a contact right to call, left to message.
+- [x] Back up all contacts to one file and restore them.
 
 ## Install
 
@@ -72,7 +81,7 @@ You need an Android phone running **Android 10 or newer**.
 
 ## Privacy
 
-OhanContacts has no internet permission. It reads and writes only your phone's own contacts database, and only after you allow it. Files leave the app only when you export or share them.
+OhanContacts has no internet permission. It reads and writes only your phone's own contacts database, and only after you allow it. Files leave the app only when you back up or share them. The widget and icon shortcuts show your favourites' names and faces on your home screen; remove them if others use your phone.
 
 ## Build
 
@@ -90,6 +99,8 @@ For screenshots, a debug build can show made-up people instead of yours:
 
 ```bash
 adb shell am start -n com.ohansoftwares.ohancontacts/.MainActivity --ez demo true
+adb shell am start -n com.ohansoftwares.ohancontacts/.MainActivity --ez widget true                  # the widget
+adb shell am start -n com.ohansoftwares.ohancontacts/.MainActivity --ez demo true --ez remind true   # today's birthday notes
 ```
 
 ## License

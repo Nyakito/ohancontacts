@@ -115,13 +115,17 @@ data class Draft(
     val emails: List<Email> = emptyList(),
     /** As typed in the edit panel; [Birthday.parse] reads it. */
     val birthday: String = "",
+    /** From a backup: whether they were a favourite, and the groups they were in, by title. */
+    val starred: Boolean = false,
+    val groups: List<String> = emptyList(),
 ) {
     /** The draft with blank rows removed and text trimmed. */
-    fun cleaned() = Draft(
-        name.trim().replace(Regex("\\s+"), " "),
-        phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
-        emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
-        birthday.trim(),
+    fun cleaned() = copy(
+        name = name.trim().replace(Regex("\\s+"), " "),
+        phones = phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
+        emails = emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
+        birthday = birthday.trim(),
+        groups = groups.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
     )
 
     /** Why it can't be saved yet, in words, or null when it can. */

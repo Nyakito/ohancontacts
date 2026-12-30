@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Favourites on the home screen: tap a face to dial them. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/widget_bg" android:padding="14dp">
+    <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="FAVOURITES" android:letterSpacing="0.12" android:textColor="#5C5C60" android:textSize="11sp"
+        android:fontFamily="@font/space_grotesk" android:paddingStart="6dp" android:paddingBottom="8dp" />
+    <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
+        android:textColor="#A0A0A4" android:textSize="14sp" android:fontFamily="@font/space_grotesk" android:visibility="gone" />
+    <LinearLayout android:id="@+id/row1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/f1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f1i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f1n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f2i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f2n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f3i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f3n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f4i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f4n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/row2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="6dp">
+        <LinearLayout android:id="@+id/f5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f5i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f5n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f6i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f6n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f7" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f7i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f7n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/f8" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal" android:paddingVertical="4dp">
+            <ImageView android:id="@+id/f8i" android:layout_width="52dp" android:layout_height="52dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/f8n" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="#A0A0A4" android:textSize="12sp" android:fontFamily="@font/space_grotesk" android:maxLines="1" android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

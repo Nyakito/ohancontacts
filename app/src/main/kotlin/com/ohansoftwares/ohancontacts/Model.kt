@@ -54,6 +54,16 @@ class Model(private val context: Context, private val source: Source, private va
     val isOpen get() = openKey != null
 
     fun show(p: Person) { openKey = p.id to p.lookup }
+    /** From a birthday note: open them once the list has them. */
+    fun show(id: Long, lookup: String) { query = ""; group = null; openKey = id to lookup }
+
+    var reminders by mutableStateOf(Reminders.on(context))
+        private set
+    fun turnReminders(on: Boolean) { reminders = on; Reminders.turn(context, on) }
+    var autostart by mutableStateOf(Hyper.autostart(context))
+        private set
+    fun recheck() { autostart = Hyper.autostart(context) }
+    fun openAutostart() = Hyper.openAutostart(context)
     fun close() { openKey = null }
 
     /** After a reload, find the open person again if their id and key both changed. */
@@ -84,6 +94,11 @@ class Model(private val context: Context, private val source: Source, private va
             val (list, gs) = withContext(Dispatchers.IO) { runCatching { source.load() }.getOrDefault(people) to runCatching { source.groups() }.getOrDefault(groups) }
             people = list
             groups = gs
+            // Shortcuts and the widget show real favourites, never the demo's.
+            if (source is PhoneContacts) withContext(Dispatchers.IO) {
+                runCatching { Favourites.shortcuts(context, list) }
+                runCatching { Favourites.widgets(context, list) }
+            }
             group = group?.let { g -> gs.firstOrNull { it.title == g.title } }
             loaded = true
             follow()
@@ -182,6 +197,12 @@ class Model(private val context: Context, private val source: Source, private va
         when (n) { null -> note = "Couldn't read that file"; 0 -> note = "No contacts in that file"; else -> incoming = uri to n }
     }
 
+    /** The titles of the groups someone is in, for a backup. */
+    private fun titles(p: Person) = groups.filter { it.has(p) }.map { it.title }
+
+    /** "Contacts 2026-12-30.vcf" for everyone, or the group's name. */
+    fun backupName(): String = (group?.title ?: "Contacts") + " " + java.time.LocalDate.now() + ".vcf"
+
     /** For phones with no file picker: saves the .vcf straight into Downloads. */
     fun exportToDownloads(name: String, who: List<Person>) = scope.launch {
         val ok = withContext(Dispatchers.IO) {
@@ -193,7 +214,7 @@ class Model(private val context: Context, private val source: Source, private va
                 }
                 val cr = context.contentResolver
                 val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-                cr.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who).toByteArray(Charsets.UTF_8)) }
+                cr.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who, ::titles).toByteArray(Charsets.UTF_8)) }
                 cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             }.onFailure { Log.w("OhanContacts", "download save failed", it) }.isSuccess
         }
@@ -203,7 +224,7 @@ class Model(private val context: Context, private val source: Source, private va
     /** Writes everyone, or one group, to a .vcf where the person chose. */
     fun export(uri: Uri, who: List<Person>) = scope.launch {
         val ok = withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who).toByteArray(Charsets.UTF_8)) } }.isSuccess
+            runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(VCard.write(who, ::titles).toByteArray(Charsets.UTF_8)) } }.isSuccess
         }
         note = if (ok) "Saved ${who.size} contacts" else "Couldn't save the file"
     }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -30,6 +31,16 @@ class MainActivity : ComponentActivity() {
         if (allowed) model.start()
     }
 
+    private var notifyThen: ((Boolean) -> Unit)? = null
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> notifyThen?.invoke(ok); notifyThen = null }
+
+    /** Asks for notifications on Android 13 and up, then says whether we may post. */
+    private fun notifications(then: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)) { then(true); return }
+        notifyThen = then
+        askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,17 +48,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         // Debug builds only: `--ez demo true` shows made-up people, for screenshots.
         demo = BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)
+        // Debug builds only: `--ez widget true` shows the widget with made-up favourites, for screenshots.
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("widget", false)) { widgetPreview(); return }
+        // Debug builds only: `--ez demo true --ez remind true` posts today's demo birthday notes now.
+        if (demo && intent.getBooleanExtra("remind", false)) kotlin.concurrent.thread { Reminders.remind(applicationContext, DemoContacts().load()) }
         model = Model(applicationContext, if (demo) DemoContacts() else PhoneContacts(applicationContext), lifecycleScope)
         allowed = demo || has(Manifest.permission.READ_CONTACTS)
         if (allowed) model.start() else request()
-        setContent { if (allowed) App(model) else Permission(refused, ::request) }
+        setContent { if (allowed) App(model, askNotify = ::notifications) else Permission(refused, ::request) }
         opened(intent)
+        Reminders.sync(this)
     }
 
     // A .vcf opened from a files app, a chat or an email lands here.
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); opened(intent) }
 
     private fun opened(intent: Intent?) {
+        if (intent?.action == SHOW) { model.show(intent.getLongExtra("id", -1), intent.getStringExtra("lookup").orEmpty()); return }
         if (intent?.action != Intent.ACTION_VIEW) return
         intent.data?.let(model::peek)
     }
@@ -60,10 +77,26 @@ class MainActivity : ComponentActivity() {
         ask.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS))
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (!allowed && has(Manifest.permission.READ_CONTACTS)) { allowed = true; model.start() } else if (allowed) model.reload()
+    private fun widgetPreview() {
+        val me = this
+        val d = resources.displayMetrics.density
+        val favs = DemoContacts().load().filter { it.starred && it.phones.isNotEmpty() }
+        val frame = android.widget.FrameLayout(me).apply { setBackgroundColor(0xFF3A3A3D.toInt()) }
+        val column = android.widget.LinearLayout(me).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding((16 * d).toInt(), (220 * d).toInt(), (16 * d).toInt(), 0) }
+        column.addView(Favourites.build(me, favs).apply(me, column), android.widget.LinearLayout.LayoutParams(-1, -2))
+        column.addView(Favourites.build(me, favs.take(3)).apply(me, column), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = (20 * d).toInt() })
+        frame.addView(column)
+        setContentView(frame)
     }
 
-    override fun onDestroy() { super.onDestroy(); model.stop() }
+    override fun onResume() {
+        super.onResume()
+        if (!::model.isInitialized) return
+        if (!allowed && has(Manifest.permission.READ_CONTACTS)) { allowed = true; model.start() } else if (allowed) model.reload()
+        model.recheck()
+    }
+
+    override fun onDestroy() { super.onDestroy(); if (::model.isInitialized) model.stop() }
+
+    companion object { const val SHOW = "com.ohansoftwares.ohancontacts.SHOW" }
 }

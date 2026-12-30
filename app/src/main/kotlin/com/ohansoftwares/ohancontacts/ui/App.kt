@@ -56,6 +56,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -77,7 +79,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun App(model: Model) {
+fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
     var editing by remember { mutableStateOf<Person?>(null) }
     var creating by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Person?>(null) }
@@ -105,7 +107,14 @@ fun App(model: Model) {
             },
             contentKey = { it?.id },
         ) { p ->
-            if (p == null) ListPage(model, onAdd = { creating = true }, onTools = { tools = true })
+            if (p == null) ListPage(model, onAdd = { creating = true }, onTools = { tools = true }, onReach = { who, action ->
+                when {
+                    who.phones.isEmpty() -> model.note = "${who.name} has no number"
+                    who.phones.size > 1 -> choose = who to action
+                    action == "call" -> model.call(who.phones.first().number)
+                    else -> model.message(who.phones.first().number)
+                }
+            })
             else PersonPage(model, p, onEdit = { editing = p }, onDelete = { deleting = p }, onChoose = { a -> choose = p to a }, onLabels = { labels = p }, onShare = { sharing = p })
         }
         if (model.isOpen) BackHandler { model.close() }
@@ -151,10 +160,11 @@ fun App(model: Model) {
                 },
                 onExport = {
                     tools = false
-                    val name = (model.group?.title ?: "Contacts") + ".vcf"
+                    val name = model.backupName()
                     runCatching { saveFile.launch(name) }.onFailure { model.exportToDownloads(name, everyone()) }
                 },
-                onNewGroup = { tools = false; newGroup = true })
+                onNewGroup = { tools = false; newGroup = true },
+                onReminders = { on -> if (on) askNotify { ok -> if (ok) model.turnReminders(true) else model.note = "Notifications are off for OhanContacts" } else model.turnReminders(false) })
         }
         Panel(model.incoming != null, onClose = { model.incoming = null }, title = "Add contacts?") {
             val (uri, n) = model.incoming ?: (null to 0)
@@ -195,7 +205,7 @@ private data class One(val p: Person) : Row_ { override val key = "p${p.id}" }
 private data object Favs : Row_ { override val key = "favs" }
 
 @Composable
-private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit) {
+private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onReach: (Person, String) -> Unit) {
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val searching = model.query.isNotBlank()
@@ -237,7 +247,9 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit) {
                         when (r) {
                             Favs -> FavouriteRow(model)
                             is Head -> Caption(r.letter, Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp))
-                            is One -> PersonRow(r.p, highlight = if (searching) model.query else null) { keyboard?.hide(); model.show(r.p) }
+                            is One -> Swipe(r.p, onCall = { onReach(r.p, "call") }, onMessage = { onReach(r.p, "message") }) {
+                                PersonRow(r.p, highlight = if (searching) model.query else null) { keyboard?.hide(); model.show(r.p) }
+                            }
                         }
                     }
                 }
@@ -266,6 +278,50 @@ private fun FavouriteRow(model: Model) {
             }
         }
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+/**
+ * Swipe right to call, left to message. The icon behind fills in once you've gone far
+ * enough, with a tick, and letting go there does it; short of that the row springs back.
+ */
+@Composable
+private fun Swipe(p: Person, onCall: () -> Unit, onMessage: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val x = remember { androidx.compose.animation.core.Animatable(0f) }
+    val tick = rememberTick()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val far = with(density) { 96.dp.toPx() }
+    var armed by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        if (x.value != 0f) {
+            val right = x.value > 0
+            Row(Modifier.matchParentSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (right) Arrangement.Start else Arrangement.End) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(if (armed) White else Raised), contentAlignment = Alignment.Center) {
+                    Icon(if (right) Icons.PHONE else Icons.MESSAGE, size = 20.dp, color = if (armed) Black else Grey)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = x.value }.background(Black)
+            .pointerInput(p.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val v = x.value
+                        if (armed) { if (v > 0) onCall() else onMessage() }
+                        armed = false
+                        scope.launch { x.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 500f)) }
+                    },
+                    onDragCancel = { armed = false; scope.launch { x.animateTo(0f) } },
+                ) { change, dx ->
+                    change.consume()
+                    // Past the mark it drags heavier, so it's clear you've gone far enough.
+                    val next = x.value + if (kotlin.math.abs(x.value) > far) dx / 3 else dx
+                    scope.launch { x.snapTo(next.coerceIn(-far * 2, far * 2)) }
+                    val now = kotlin.math.abs(next) > far
+                    if (now != armed) { armed = now; if (now) tick(true) }
+                }
+            }) { content() }
     }
 }
 

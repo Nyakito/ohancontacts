@@ -6,9 +6,10 @@ package com.ohansoftwares.ohancontacts.core
  */
 object VCard {
 
-    fun write(people: List<Person>): String = people.joinToString("") { write(it) }
+    /** [groups] names the groups each person is in, so a backup keeps them. */
+    fun write(people: List<Person>, groups: (Person) -> List<String> = { emptyList() }): String = people.joinToString("") { write(it, groups(it)) }
 
-    fun write(p: Person): String {
+    fun write(p: Person, groups: List<String> = emptyList()): String {
         val b = StringBuilder()
         fun line(s: String) { b.append(fold(s)).append("\r\n") }
         line("BEGIN:VCARD")
@@ -21,6 +22,9 @@ object VCard {
         p.phones.forEach { line("TEL;TYPE=${telType(it.label)}:${esc(it.number)}") }
         p.emails.forEach { line("EMAIL;TYPE=INTERNET${emailType(it.label)}:${esc(it.address)}") }
         p.birthday?.let { line("BDAY:" + it.stored()) }
+        if (groups.isNotEmpty()) line("CATEGORIES:" + groups.joinToString(",") { esc(it) })
+        // Other apps ignore X- lines; this one reads it back as a favourite.
+        if (p.starred) line("X-STARRED:1")
         line("END:VCARD")
         return b.toString()
     }
@@ -127,6 +131,8 @@ object VCard {
         val phones = mutableListOf<Phone>()
         val emails = mutableListOf<Email>()
         var bday = ""
+        var starred = false
+        val groups = mutableListOf<String>()
         for ((p, v) in props) when (p.name) {
             "FN" -> fn = unesc(v).trim()
             "N" -> {
@@ -145,11 +151,31 @@ object VCard {
                 if (a.isNotEmpty() && emails.none { it.address.equals(a, true) }) emails += Email(a, if ("WORK" in p.types) "Work" else "Personal")
             }
             "BDAY" -> bday = Birthday.parse(v.trim().substringBefore('T'))?.words() ?: ""
+            "X-STARRED" -> starred = v.trim() == "1" || v.trim().equals("true", true)
+            "CATEGORIES" -> splitList(v).forEach { g ->
+                // Google's export marks favourites and its built-in group as categories.
+                when (g.lowercase()) { "starred" -> starred = true; "mycontacts", "my contacts" -> {}; else -> if (g !in groups) groups += g }
+            }
         }
         val name = fn.ifEmpty { n }
-        val d = Draft(name, phones.ifEmpty { emptyList() }, emails, bday)
+        val d = Draft(name, phones.ifEmpty { emptyList() }, emails, bday, starred, groups)
         val c = d.cleaned()
         return if (c.name.isEmpty() && c.phones.isEmpty() && c.emails.isEmpty()) null else d
+    }
+
+    /** "Family,Work\\, old" → [Family, Work, old]: commas split, escaped ones don't. */
+    private fun splitList(v: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var i = 0
+        while (i < v.length) {
+            val c = v[i]
+            if (c == '\\' && i + 1 < v.length) { cur.append(v[i + 1]); i += 2; continue }
+            if (c == ',') { out += cur.toString().trim(); cur.clear() } else cur.append(c)
+            i++
+        }
+        out += cur.toString().trim()
+        return out.filter { it.isNotEmpty() }
     }
 
     private fun splitUnesc(v: String): List<String> {
