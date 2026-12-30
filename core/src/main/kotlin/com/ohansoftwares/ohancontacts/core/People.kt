@@ -1,0 +1,128 @@
+package com.ohansoftwares.ohancontacts.core
+
+import java.text.Normalizer
+
+data class Phone(val number: String, val label: String = "Mobile")
+data class Email(val address: String, val label: String = "Personal")
+
+/** One contact as the app shows it, merged across the accounts that hold it. */
+data class Person(
+    val id: Long,
+    val lookup: String,
+    val name: String,
+    val phones: List<Phone> = emptyList(),
+    val emails: List<Email> = emptyList(),
+    val starred: Boolean = false,
+    val photo: String? = null,
+    val added: Long = 0,
+)
+
+/** Searching, sorting and grouping the list. Plain Kotlin, so it is tested without a phone. */
+object People {
+
+    /** Lower case without accents, so "Zoë" matches "zoe". */
+    fun fold(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+
+    fun digits(s: String) = s.filter { it.isDigit() }
+
+    /**
+     * Whether a typed number matches a stored one, ignoring spaces and dashes and
+     * whether either side has the country code: "0712 345" finds "+254 712 345 678",
+     * and "+254712" finds "0712 345 678".
+     */
+    fun numberMatches(query: String, number: String): Boolean {
+        val q = digits(query)
+        val n = digits(number)
+        if (q.length < 3 || n.isEmpty()) return false
+        if (n.contains(q)) return true
+        // A local number typed with its leading 0 ("0733") matches right after a 1–3 digit country code.
+        val noTrunk = q.trimStart('0')
+        if (q.startsWith("0") && noTrunk.length >= 2 && n.indexOf(noTrunk) in 1..3) return true
+        if (noTrunk.length >= 5 && n.contains(noTrunk)) return true
+        // The query has a country code (1 to 3 digits) that the stored number lacks.
+        if (query.trimStart().startsWith("+") || q.length >= 10) {
+            for (k in 1..3) {
+                val rest = q.drop(k)
+                if (rest.length >= 5 && n.trimStart('0').contains(rest)) return true
+            }
+        }
+        return false
+    }
+
+    /** How well a person matches, higher is better; 0 means not at all. */
+    fun score(p: Person, query: String): Int {
+        val q = fold(query.trim())
+        if (q.isEmpty()) return 1
+        val name = fold(p.name)
+        val words = name.split(' ', '-', '.').filter { it.isNotEmpty() }
+        val parts = q.split(' ').filter { it.isNotEmpty() }
+        return when {
+            name.startsWith(q) -> 100
+            // Every typed word starts some word of the name: "ot am" finds "Amani Otieno".
+            parts.all { part -> words.any { it.startsWith(part) } } -> 80
+            initials(p.name).lowercase().startsWith(q.replace(" ", "")) && q.length >= 2 -> 60
+            name.contains(q) -> 40
+            p.phones.any { numberMatches(query, it.number) } -> 30
+            p.emails.any { fold(it.address).contains(q) } -> 20
+            else -> 0
+        }
+    }
+
+    fun search(list: List<Person>, query: String): List<Person> {
+        if (query.isBlank()) return list
+        return list.map { it to score(it, query) }.filter { it.second > 0 }
+            .sortedWith(compareByDescending<Pair<Person, Int>> { it.second }.thenBy { sortKey(it.first.name) })
+            .map { it.first }
+    }
+
+    /** Names sort by letters, ignoring case, accents and leading symbols. */
+    fun sortKey(name: String) = fold(name).trimStart { !it.isLetterOrDigit() }
+
+    fun sorted(list: List<Person>) = list.sortedWith(compareBy<Person>({ section(it.name) == "#" }, { sortKey(it.name) }))
+
+    /** The letter a name is filed under: A to Z, or # for anything else. */
+    fun section(name: String): String {
+        val c = sortKey(name).firstOrNull()?.uppercaseChar() ?: return "#"
+        return if (c in 'A'..'Z') c.toString() else "#"
+    }
+
+    /** Up to two initials: "Amani Otieno" → "AO", "kim" → "K", "+254 700" → "#". */
+    fun initials(name: String): String {
+        val words = name.trim().split(Regex("\\s+")).filter { w -> w.firstOrNull()?.isLetter() == true }
+        if (words.isEmpty()) return "#"
+        val first = words.first().first().uppercaseChar()
+        val last = if (words.size > 1) words.last().first().uppercaseChar().toString() else ""
+        return "$first$last"
+    }
+
+    /** The letters to show on the side scroller: only those that have someone. */
+    fun letters(list: List<Person>): List<String> = list.map { section(it.name) }.distinct()
+}
+
+/** What the edit panel holds before it is saved. */
+data class Draft(
+    val name: String = "",
+    val phones: List<Phone> = listOf(Phone("")),
+    val emails: List<Email> = emptyList(),
+) {
+    /** The draft with blank rows removed and text trimmed. */
+    fun cleaned() = Draft(
+        name.trim().replace(Regex("\\s+"), " "),
+        phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
+        emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
+    )
+
+    /** Why it can't be saved yet, in words, or null when it can. */
+    fun problem(): String? {
+        val c = cleaned()
+        if (c.name.isEmpty() && c.phones.isEmpty() && c.emails.isEmpty()) return "Add a name or a number"
+        c.emails.firstOrNull { !Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+").matches(it.address) }?.let { return "Check the email ${it.address}" }
+        c.phones.firstOrNull { People.digits(it.number).length < 3 }?.let { return "Check the number ${it.number}" }
+        return null
+    }
+
+    companion object {
+        fun of(p: Person) = Draft(p.name, p.phones.ifEmpty { listOf(Phone("")) }, p.emails)
+    }
+}
