@@ -29,8 +29,12 @@ data class Group(val title: String, val ids: Set<Long>) {
 object People {
 
     /** Lower case without accents, so "Zoë" matches "zoe". */
+    private val MARKS = Regex("\\p{M}+")
+
+    /** Called for every name on every sort and search, so plain ASCII skips the Unicode work. */
     fun fold(s: String): String =
-        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+        if (s.all { it.code < 128 }) s.lowercase()
+        else Normalizer.normalize(s, Normalizer.Form.NFD).replace(MARKS, "").lowercase()
 
     fun digits(s: String) = s.filter { it.isDigit() }
 

@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -212,10 +213,13 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val searching = model.query.isNotBlank()
-    val shown = model.shown
-    val rows = remember(shown, searching, model.favourites, model.group) {
+    // Worked out only when the people, the search or the group change, never while scrolling.
+    val shown = remember(model.people, model.query, model.group) { model.shown }
+    val hasFavourites = remember(model.people) { model.people.any { it.starred } }
+    val letters = remember(model.people) { People.letters(model.people) }
+    val rows = remember(shown, searching, hasFavourites, model.group) {
         buildList<Row_> {
-            if (!searching && model.group == null && model.favourites.isNotEmpty()) add(Favs)
+            if (!searching && model.group == null && hasFavourites) add(Favs)
             var last = ""
             for (p in shown) {
                 val s = People.section(p.name)
@@ -227,7 +231,8 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
     val letterAt = remember(rows) { rows.withIndex().filter { it.value is Head }.associate { (it.value as Head).letter to it.index } }
     LaunchedEffect(model.query) { state.scrollToItem(0) }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(state.isScrollInProgress) { if (state.isScrollInProgress) keyboard?.hide() }
+    // Read in a flow, not in composition, so starting and stopping a fling doesn't redraw the page.
+    LaunchedEffect(state) { snapshotFlow { state.isScrollInProgress }.collect { if (it) keyboard?.hide() } }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -246,7 +251,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
                 shown.isEmpty() && model.group != null && !searching -> Empty("EMPTY GROUP", "Add people to ${model.group!!.title} from their page.")
                 shown.isEmpty() -> Empty("NO MATCH", "No one matches “${model.query.trim()}”.")
                 else -> LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp, end = 28.dp)) {
-                    items(rows, key = { it.key }) { r ->
+                    items(rows, key = { it.key }, contentType = { it::class }) { r ->
                         when (r) {
                             Favs -> FavouriteRow(model)
                             is Head -> Caption(r.letter, Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp))
@@ -259,7 +264,7 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
             }
         }
         if (!searching && model.group == null && model.people.size > 12) {
-            Scroller(People.letters(model.people), Modifier.align(Alignment.CenterEnd).padding(top = 160.dp, bottom = 120.dp)) { letter ->
+            Scroller(letters, Modifier.align(Alignment.CenterEnd).padding(top = 160.dp, bottom = 120.dp)) { letter ->
                 letterAt[letter]?.let { scope.launch { state.scrollToItem(it) } }
             }
         }
@@ -269,10 +274,11 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
 
 @Composable
 private fun FavouriteRow(model: Model) {
+    val favourites = remember(model.people) { model.favourites }
     Column {
         Caption("Favourites", Modifier.padding(start = 24.dp, top = 12.dp, bottom = 10.dp))
         LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(model.favourites, key = { it.id }) { p ->
+            items(favourites, key = { it.id }) { p ->
                 Column(Modifier.width(76.dp).press(p.name, sink = 0.94f) { model.show(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Face(p, 68.dp)
                     Spacer(Modifier.height(8.dp))
@@ -462,17 +468,31 @@ private fun Action(icon: String, label: String, enabled: Boolean, onClick: () ->
 @Composable
 fun Face(p: Person, size: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val photo by produceState<ImageBitmap?>(null, p.photo) {
-        value = p.photo?.let { uri ->
-            withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
-            }
-        }
+    // Rows come and go as you scroll: a photo seen once is drawn again straight from memory.
+    val photo by produceState(p.photo?.let(Photos::get), p.photo) {
+        val uri = p.photo ?: return@produceState
+        if (value == null) value = withContext(Dispatchers.IO) { Photos.load(context, uri) }
     }
     Box(modifier.size(size).clip(CircleShape).background(Raised), contentAlignment = Alignment.Center) {
         val img = photo
         if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else DotText(People.initials(p.name), size = (size.value * 0.36f).sp, color = if (p.starred) White else Grey)
+    }
+}
+
+/** Contact photos decoded once and kept, up to about 8 MB. */
+private object Photos {
+    private val cache = object : android.util.LruCache<String, ImageBitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+
+    fun get(uri: String): ImageBitmap? = cache.get(uri)
+
+    fun load(context: android.content.Context, uri: String): ImageBitmap? {
+        cache.get(uri)?.let { return it }
+        val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull() ?: return null
+        bitmap.prepareToDraw() // upload to the GPU now, not on the frame that first shows it
+        return bitmap.asImageBitmap().also { cache.put(uri, it) }
     }
 }
 
