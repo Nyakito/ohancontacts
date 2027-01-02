@@ -102,6 +102,8 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-vcard")) { uri ->
         uri?.let { model.export(it, everyone()) }
     }
+    // Another app (the dialer) asked for a new contact: open the panel with what it gave.
+    LaunchedEffect(model.asked) { if (model.asked != null) { editing = null; creating = true } }
     LaunchedEffect(model.note) { if (model.note != null) { delay(1600); model.note = null } }
 
     Box(Modifier.fillMaxSize().background(Black)) {
@@ -142,9 +144,9 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
         ) { Box(Modifier.clip(CircleShape).background(Raised).padding(horizontal = 18.dp, vertical = 10.dp)) { Say(model.note ?: "", size = 14.sp, weight = 500) } }
 
         val editOpen = creating || editing != null
-        Panel(editOpen, onClose = { creating = false; editing = null }, title = if (editing != null) "Edit" else "New contact") {
-            if (editOpen) Editor(remember(editing) { editing?.let(Draft::of) ?: Draft() }, editing) { d, photo ->
-                model.save(editing, d, photo); creating = false; editing = null
+        Panel(editOpen, onClose = { creating = false; editing = null; model.asked = null }, title = if (editing != null) "Edit" else "New contact") {
+            if (editOpen) Editor(remember(editing, model.asked) { editing?.let(Draft::of) ?: model.asked ?: Draft() }, editing) { d, photo ->
+                model.save(editing, d, photo); creating = false; editing = null; model.asked = null
             }
         }
         Panel(deleting != null, onClose = { deleting = null }, title = "Delete?") {

@@ -69,6 +69,15 @@ class Model(private val context: Context, private val source: Source, private va
     fun openAutostart() = Hyper.openAutostart(context)
     fun close() { openKey = null }
 
+    /** A new contact another app asked for (the dialer's Create new contact), filled in. */
+    var asked by mutableStateOf<Draft?>(null)
+
+    /** Opens the contact another app pointed at, such as a tap in the dialer. */
+    fun show(uri: Uri) = scope.launch {
+        val key = withContext(Dispatchers.IO) { runCatching { source.find(uri) }.getOrNull() }
+        if (key == null) note = "That contact isn't on this phone any more" else show(key.first, key.second)
+    }
+
     /** After a reload, find the open person again if their id and key both changed. */
     private suspend fun follow() {
         val k = openKey ?: return

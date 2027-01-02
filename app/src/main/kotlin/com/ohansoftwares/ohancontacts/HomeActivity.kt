@@ -9,7 +9,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.Settings
+import com.ohansoftwares.ohancontacts.core.Draft
+import com.ohansoftwares.ohancontacts.core.Email
+import com.ohansoftwares.ohancontacts.core.Phone
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -70,8 +74,21 @@ class HomeActivity : ComponentActivity() {
 
     private fun opened(intent: Intent?) {
         if (intent?.action == SHOW) { model.show(intent.getLongExtra("id", -1), intent.getStringExtra("lookup").orEmpty()); return }
-        if (intent?.action != Intent.ACTION_VIEW) return
-        intent.data?.let(model::peek)
+        val data = intent?.data
+        when (intent?.action) {
+            // The dialer's Create new contact, with the number (and maybe a name) filled in.
+            Intent.ACTION_INSERT -> {
+                val x = intent.extras
+                model.asked = Draft(
+                    name = x?.getString(ContactsContract.Intents.Insert.NAME).orEmpty(),
+                    phones = listOf(Phone(x?.getString(ContactsContract.Intents.Insert.PHONE).orEmpty())),
+                    emails = listOfNotNull(x?.getString(ContactsContract.Intents.Insert.EMAIL)?.let { Email(it) }),
+                )
+            }
+            // A contact tapped in the dialer, messages or a call log opens on their page.
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT, ContactsContract.QuickContact.ACTION_QUICK_CONTACT ->
+                if (data?.authority == ContactsContract.AUTHORITY) model.show(data) else if (intent.action == Intent.ACTION_VIEW) data?.let(model::peek)
+        }
     }
 
     private fun request() {

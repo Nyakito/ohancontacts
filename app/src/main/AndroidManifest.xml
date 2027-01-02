@@ -41,6 +41,24 @@
                 <data android:mimeType="text/vcard" />
                 <data android:mimeType="text/directory" />
             </intent-filter>
+            <!-- A contact tapped in the dialer, messages or the call log opens here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <action android:name="com.android.contacts.action.QUICK_CONTACT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.cursor.item/contact" />
+                <data android:mimeType="vnd.android.cursor.item/raw_contact" />
+                <data android:mimeType="vnd.android.cursor.item/person" />
+            </intent-filter>
+            <!-- The dialer's Create new contact. -->
+            <intent-filter>
+                <action android:name="android.intent.action.INSERT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android.cursor.dir/contact" />
+                <data android:mimeType="vnd.android.cursor.dir/raw_contact" />
+                <data android:mimeType="vnd.android.cursor.dir/person" />
+            </intent-filter>
         </activity>
         <!-- The app's name, picked in Settings (AppName.kt): one alias is on at a time.
              The first keeps the old component name, so icons placed before renaming stay. -->

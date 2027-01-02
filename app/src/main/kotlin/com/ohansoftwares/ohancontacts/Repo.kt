@@ -50,6 +50,8 @@ interface Source {
      * contact passes the raw contact [create] gave back; an existing one passes [p].
      */
     fun photo(p: Person?, raw: Long?, jpeg: ByteArray?) {}
+    /** The contact another app means by a contacts address (a contact, raw contact or data row). */
+    fun find(uri: android.net.Uri): Pair<Long, String>? = null
     fun watch(onChange: () -> Unit) {}
     fun unwatch() {}
 }
@@ -151,6 +153,17 @@ class PhoneContacts(context: Context) : Source {
 
     override fun resolve(id: Long, lookup: String): Pair<Long, String>? =
         Contacts.lookupContact(cr, Contacts.getLookupUri(id, lookup))?.let(::keyOf)
+
+    override fun find(uri: android.net.Uri): Pair<Long, String>? {
+        val seg = uri.pathSegments
+        return when (seg.firstOrNull()) {
+            "raw_contacts" -> seg.getOrNull(1)?.toLongOrNull()?.let(::contactOf)
+            "data" -> cr.query(uri, arrayOf(Data.CONTACT_ID), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
+                ?.let { keyOf(ContentUris.withAppendedId(Contacts.CONTENT_URI, it)) }
+            // A lookup address still finds them after sync gives them a new id.
+            else -> runCatching { Contacts.lookupContact(cr, uri) }.getOrNull()?.let(::keyOf) ?: keyOf(uri)
+        }
+    }
 
     private fun keyOf(uri: android.net.Uri): Pair<Long, String>? =
         cr.query(uri, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) to (it.getString(1) ?: "") else null }
