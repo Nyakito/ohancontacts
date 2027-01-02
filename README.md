@@ -28,7 +28,6 @@
 - **Keep it tidy:** merge duplicates (nothing is deleted), sort people into groups, and see upcoming birthdays with an optional reminder on the day.
 - **Back up and share:** save everyone to one `.vcf` file and restore it later, or share one contact as a QR code.
 - **Contacts to show** (⋯ → Settings) hides a whole account, such as WhatsApp, from the list without deleting anyone.
-
 - **Choose where new contacts go:** any of your Google accounts, or the phone only. Pick one in Settings → Save new contacts to, or per contact in the new-contact panel. Android's own sync backs up a Google contact and puts it on your other devices; each contact's page says which accounts hold it.
 
 Android refuses contacts kept only on the phone while the phone's default account is a cloud one; the app says so and links to the setting.
