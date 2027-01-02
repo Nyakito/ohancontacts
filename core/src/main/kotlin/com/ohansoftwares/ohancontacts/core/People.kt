@@ -20,7 +20,21 @@ data class Person(
     val groups: Set<Long> = emptySet(),
     /** The accounts holding this person, as [Sources.key]s: a Google account, WhatsApp, the phone. */
     val sources: Set<String> = emptySet(),
+    /** Changes whenever the photo does, though [photo]'s address stays the same. */
+    val photoId: Long = 0,
 )
+
+/** What a phone number is: the chips under each number in the edit panel. */
+object Labels {
+    const val MOBILE = "Mobile"
+    val PHONE = listOf(MOBILE, "WhatsApp", "Work", "Office", "Home", "Other")
+
+    /** The chip a label lights up, or null when it is the person's own words (a custom label). */
+    fun chip(label: String): String? = PHONE.firstOrNull { it.equals(label.trim(), ignoreCase = true) }
+
+    /** The one number meant for WhatsApp, when exactly one is labelled so. */
+    fun whatsapp(phones: List<Phone>): Phone? = phones.filter { it.label.trim().equals("WhatsApp", true) }.singleOrNull()
+}
 
 /**
  * Which accounts' contacts the list shows. You hide sources rather than pick them, so an
@@ -163,7 +177,7 @@ data class Draft(
     /** The draft with blank rows removed and text trimmed. */
     fun cleaned() = copy(
         name = name.trim().replace(People.SPACES, " "),
-        phones = phones.map { it.copy(number = it.number.trim()) }.filter { People.digits(it.number).isNotEmpty() },
+        phones = phones.map { it.copy(number = it.number.trim(), label = it.label.trim().replace(People.SPACES, " ").ifEmpty { Labels.MOBILE }) }.filter { People.digits(it.number).isNotEmpty() },
         emails = emails.map { it.copy(address = it.address.trim()) }.filter { it.address.isNotEmpty() },
         birthday = birthday.trim(),
         groups = groups.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),

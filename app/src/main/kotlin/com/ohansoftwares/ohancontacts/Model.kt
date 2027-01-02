@@ -21,6 +21,7 @@ import com.ohansoftwares.ohancontacts.core.Duplicates
 import com.ohansoftwares.ohancontacts.core.Group
 import com.ohansoftwares.ohancontacts.core.VCard
 import java.io.File
+import com.ohansoftwares.ohancontacts.core.Labels
 import com.ohansoftwares.ohancontacts.core.People
 import com.ohansoftwares.ohancontacts.core.Person
 import kotlinx.coroutines.CoroutineScope
@@ -162,11 +163,15 @@ class Model(private val context: Context, private val source: Source, private va
         }
     }
 
-    fun save(existing: Person?, d: Draft) {
+    fun save(existing: Person?, d: Draft, photo: PhotoEdit = PhotoEdit.Keep) {
         if (existing == null) scope.launch {
+            var photoFailed = false
             val done = withContext(Dispatchers.IO) {
                 runCatching {
                     val raw = source.create(d) ?: error("no row")
+                    // A photo that won't save doesn't undo the contact.
+                    if (photo is PhotoEdit.Set) runCatching { source.photo(null, raw, photo.jpeg) }
+                        .onFailure { photoFailed = true; Log.w("OhanContacts", "photo failed", it) }
                     source.contactOf(raw) ?: error("no contact")
                 }.onFailure { Log.w("OhanContacts", "create failed", it) }.getOrNull()
             }
@@ -177,13 +182,21 @@ class Model(private val context: Context, private val source: Source, private va
                 c.phones, c.emails, added = System.currentTimeMillis(), birthday = Birthday.parse(c.birthday))
             people = People.sorted(people + made)
             openKey = done
-            note = "Saved"
+            note = if (photoFailed) "Saved, but not the photo" else "Saved"
             reload()
         } else {
             // Show the change at once; the reload after saving confirms it.
             val c = d.cleaned()
             people = People.sorted(people.map { if (it.id == existing.id) it.copy(name = c.name.ifEmpty { it.name }, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it })
-            write("Saved") { source.update(existing, d) }
+            write("Saved") {
+                // The photo first: saving the name can give the contact a new id.
+                when (photo) {
+                    PhotoEdit.Keep -> {}
+                    PhotoEdit.Remove -> source.photo(existing, null, null)
+                    is PhotoEdit.Set -> source.photo(existing, null, photo.jpeg)
+                }
+                source.update(existing, d)
+            }
         }
     }
 
@@ -292,6 +305,9 @@ class Model(private val context: Context, private val source: Source, private va
     fun call(number: String) = go(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))))
     fun message(number: String) = go(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))))
     fun email(address: String) = go(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(address))))
+    /** The number to open WhatsApp on: the one labelled WhatsApp, or the only one there is. */
+    fun whatsappNumber(p: Person): String? = (Labels.whatsapp(p.phones) ?: p.phones.singleOrNull())?.number
+
     fun whatsapp(number: String) {
         val d = People.digits(number)
         val i = if (number.trim().startsWith("+")) Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d"))
@@ -311,4 +327,12 @@ class Model(private val context: Context, private val source: Source, private va
     }
 
     companion object { const val WHATSAPP = "com.whatsapp" }
+}
+
+/** What the edit panel did to the photo. */
+sealed interface PhotoEdit {
+    data object Keep : PhotoEdit
+    data object Remove : PhotoEdit
+    /** A new photo, already a small square JPEG. */
+    class Set(val jpeg: ByteArray) : PhotoEdit
 }

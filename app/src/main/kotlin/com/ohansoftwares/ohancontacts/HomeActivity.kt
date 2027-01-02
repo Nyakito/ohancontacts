@@ -55,7 +55,7 @@ class HomeActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.getBooleanExtra("widget", false)) { widgetPreview(); return }
         // Debug builds only: `--ez demo true --ez remind true` posts today's demo birthday notes now.
         if (demo && intent.getBooleanExtra("remind", false)) kotlin.concurrent.thread { Reminders.remind(applicationContext, DemoContacts().load()) }
-        model = Model(applicationContext, if (demo) DemoContacts() else PhoneContacts(applicationContext), lifecycleScope)
+        model = Model(applicationContext, if (demo) DemoContacts(cacheDir) else PhoneContacts(applicationContext), lifecycleScope)
         allowed = demo || has(Manifest.permission.READ_CONTACTS)
         if (allowed) model.start() else request()
         setContent { if (allowed) App(model, askNotify = ::notifications) else Permission(refused, ::request) }

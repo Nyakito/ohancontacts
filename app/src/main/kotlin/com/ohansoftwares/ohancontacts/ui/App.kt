@@ -69,6 +69,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ohansoftwares.ohancontacts.Model
+import com.ohansoftwares.ohancontacts.PhotoEdit
+import com.ohansoftwares.ohancontacts.core.Labels as PhoneLabels
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.ohansoftwares.ohancontacts.core.Draft
 import com.ohansoftwares.ohancontacts.core.Email
 import com.ohansoftwares.ohancontacts.core.People
@@ -138,8 +143,8 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
 
         val editOpen = creating || editing != null
         Panel(editOpen, onClose = { creating = false; editing = null }, title = if (editing != null) "Edit" else "New contact") {
-            if (editOpen) Editor(remember(editing) { editing?.let(Draft::of) ?: Draft() }) { d ->
-                model.save(editing, d); creating = false; editing = null
+            if (editOpen) Editor(remember(editing) { editing?.let(Draft::of) ?: Draft() }, editing) { d, photo ->
+                model.save(editing, d, photo); creating = false; editing = null
             }
         }
         Panel(deleting != null, onClose = { deleting = null }, title = "Delete?") {
@@ -205,8 +210,17 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
 
 private sealed interface Row_ { val key: String }
 private data class Head(val letter: String) : Row_ { override val key = "h$letter" }
-private data class One(val p: Person) : Row_ { override val key = "p${p.id}" }
+/** A person, row [i] of the [n] in their letter's card. */
+private data class One(val p: Person, val i: Int, val n: Int) : Row_ { override val key = "p${p.id}" }
 private data object Favs : Row_ { override val key = "favs" }
+
+/** Runs of neighbours with the same key, in order. */
+private fun <T, K> List<T>.groupConsecutive(key: (T) -> K): List<List<T>> {
+    val out = ArrayList<MutableList<T>>()
+    var last: Any? = Any()
+    for (t in this) { val k = key(t); if (out.isEmpty() || k != last) { out += mutableListOf(t); last = k } else out.last() += t }
+    return out
+}
 
 @Composable
 private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onReach: (Person, String) -> Unit) {
@@ -220,11 +234,11 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
     val rows = remember(shown, searching, hasFavourites, model.group) {
         buildList<Row_> {
             if (!searching && model.group == null && hasFavourites) add(Favs)
-            var last = ""
-            for (p in shown) {
-                val s = People.section(p.name)
-                if (!searching && s != last) { add(Head(s)); last = s }
-                add(One(p))
+            // While searching it's one card of matches; otherwise a card for each letter.
+            val cards = if (searching) listOf(shown) else shown.groupConsecutive { People.section(it.name) }
+            for (card in cards) {
+                if (!searching) add(Head(People.section(card.first().name)))
+                card.forEachIndexed { i, p -> add(One(p, i, card.size)) }
             }
         }
     }
@@ -255,8 +269,8 @@ private fun ListPage(model: Model, onAdd: () -> Unit, onTools: () -> Unit, onRea
                     items(rows, key = { it.key }, contentType = { it::class }) { r ->
                         when (r) {
                             Favs -> FavouriteRow(model)
-                            is Head -> Caption(r.letter, Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp))
-                            is One -> Swipe(r.p, onCall = { onReach(r.p, "call") }, onMessage = { onReach(r.p, "message") }) {
+                            is Head -> Caption(r.letter, Modifier.padding(start = 30.dp, top = 18.dp, bottom = 8.dp))
+                            is One -> Swipe(r.p, Modifier.cell(r.i, r.n), onCall = { onReach(r.p, "call") }, onMessage = { onReach(r.p, "message") }) {
                                 PersonRow(r.p, highlight = if (searching) model.query else null) { keyboard?.hide(); model.show(r.p) }
                             }
                         }
@@ -296,14 +310,14 @@ private fun FavouriteRow(model: Model) {
  * enough, with a tick, and letting go there does it; short of that the row springs back.
  */
 @Composable
-private fun Swipe(p: Person, onCall: () -> Unit, onMessage: () -> Unit, content: @Composable () -> Unit) {
+private fun Swipe(p: Person, card: Modifier, onCall: () -> Unit, onMessage: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val x = remember { androidx.compose.animation.core.Animatable(0f) }
     val tick = rememberTick()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val far = with(density) { 96.dp.toPx() }
     var armed by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp)) {
         if (x.value != 0f) {
             val right = x.value > 0
             Row(Modifier.matchParentSize().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +327,8 @@ private fun Swipe(p: Person, onCall: () -> Unit, onMessage: () -> Unit, content:
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = x.value }.background(Black)
+        // The card slides; the call and message buttons wait behind it.
+        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = x.value }.then(card)
             .pointerInput(p.id) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -337,8 +352,8 @@ private fun Swipe(p: Person, onCall: () -> Unit, onMessage: () -> Unit, content:
 
 @Composable
 private fun PersonRow(p: Person, highlight: String?, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().press(p.name, sink = 0.98f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Face(p, 46.dp)
+    Row(Modifier.fillMaxWidth().press(p.name, sink = 0.98f, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Face(p, 44.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Say(p.name, size = 17.sp, lines = 1)
@@ -388,6 +403,7 @@ private fun Scroller(letters: List<String>, modifier: Modifier, onLetter: (Strin
 private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: () -> Unit, onChoose: (String) -> Unit, onLabels: () -> Unit, onShare: () -> Unit) {
     val first = p.phones.firstOrNull()
     fun reach(action: String, single: (String) -> Unit) { if (p.phones.size > 1) onChoose(action) else first?.let { single(it.number) } }
+    val whatsapp = remember(p.phones) { model.whatsappNumber(p) }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.BACK, "Back", size = 44.dp) { model.close() }
@@ -408,28 +424,29 @@ private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: ()
             Action(Icons.PHONE, "Call", enabled = first != null) { reach("call", model::call) }
             Action(Icons.MESSAGE, "Message", enabled = first != null) { reach("message", model::message) }
             Action(Icons.MAIL, "Email", enabled = p.emails.isNotEmpty()) { p.emails.firstOrNull()?.let { model.email(it.address) } }
-            if (model.hasWhatsApp) Action(Icons.WHATSAPP, "WhatsApp", enabled = first != null) { reach("whatsapp", model::whatsapp) }
+            if (model.hasWhatsApp) Action(Icons.WHATSAPP, "WhatsApp", enabled = first != null) { whatsapp?.let(model::whatsapp) ?: reach("whatsapp", model::whatsapp) }
         }
         Spacer(Modifier.height(28.dp))
         if (p.phones.isNotEmpty()) {
-            Caption("Phone", Modifier.padding(start = 28.dp, bottom = 8.dp))
-            Column(Modifier.padding(horizontal = 16.dp).card()) {
+            Caption("Phone", Modifier.padding(start = 30.dp, bottom = 8.dp))
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 p.phones.forEachIndexed { i, ph ->
-                    if (i > 0) Rule()
-                    Row(Modifier.fillMaxWidth().press(sink = 0.98f, onLongClick = { model.copy(ph.number) }) { model.call(ph.number) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // A WhatsApp number gets a WhatsApp button; the rest get a message one.
+                    val onWhatsApp = model.hasWhatsApp && PhoneLabels.chip(ph.label) == "WhatsApp"
+                    Row(Modifier.fillMaxWidth().cell(i, p.phones.size).press(sink = 0.98f, onLongClick = { model.copy(ph.number) }) { model.call(ph.number) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Say(ph.number, size = 17.sp); Say(ph.label, size = 13.sp, color = Grey) }
-                        RoundButton(Icons.MESSAGE, "Message ${ph.number}", size = 40.dp) { model.message(ph.number) }
+                        if (onWhatsApp) RoundButton(Icons.WHATSAPP, "WhatsApp ${ph.number}", size = 40.dp) { model.whatsapp(ph.number) }
+                        else RoundButton(Icons.MESSAGE, "Message ${ph.number}", size = 40.dp) { model.message(ph.number) }
                     }
                 }
             }
             Spacer(Modifier.height(18.dp))
         }
         if (p.emails.isNotEmpty()) {
-            Caption("Email", Modifier.padding(start = 28.dp, bottom = 8.dp))
-            Column(Modifier.padding(horizontal = 16.dp).card()) {
+            Caption("Email", Modifier.padding(start = 30.dp, bottom = 8.dp))
+            Column(Modifier.padding(horizontal = 16.dp)) {
                 p.emails.forEachIndexed { i, e ->
-                    if (i > 0) Rule()
-                    Item(e.address, e.label, onClick = { model.email(e.address) })
+                    Box(Modifier.cell(i, p.emails.size)) { Item(e.address, e.label, onClick = { model.email(e.address) }) }
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -437,7 +454,7 @@ private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: ()
         p.birthday?.let { b ->
             val today = java.time.LocalDate.now()
             val inDays = b.daysUntil(today)
-            Caption("Birthday", Modifier.padding(start = 28.dp, bottom = 8.dp))
+            Caption("Birthday", Modifier.padding(start = 30.dp, bottom = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).card().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Say(b.words(), size = 17.sp)
@@ -470,9 +487,11 @@ private fun Action(icon: String, label: String, enabled: Boolean, onClick: () ->
 fun Face(p: Person, size: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     // Rows come and go as you scroll: a photo seen once is drawn again straight from memory.
-    val photo by produceState(p.photo?.let(Photos::get), p.photo) {
-        val uri = p.photo ?: return@produceState
-        if (value == null) value = withContext(Dispatchers.IO) { Photos.load(context, uri) }
+    // The address stays the same when a photo changes; its id doesn't, so a new photo shows at once.
+    val key = p.photo?.let { "$it#${p.photoId}" }
+    val photo by produceState(key?.let(Photos::get), key) {
+        val uri = p.photo ?: run { value = null; return@produceState }
+        value = Photos.get(key!!) ?: withContext(Dispatchers.IO) { Photos.load(context, uri, key) }
     }
     Box(modifier.size(size).clip(CircleShape).background(Raised), contentAlignment = Alignment.Center) {
         val img = photo
@@ -487,36 +506,79 @@ private object Photos {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
-    fun get(uri: String): ImageBitmap? = cache.get(uri)
+    fun get(key: String): ImageBitmap? = cache.get(key)
 
-    fun load(context: android.content.Context, uri: String): ImageBitmap? {
-        cache.get(uri)?.let { return it }
+    fun load(context: android.content.Context, uri: String, key: String): ImageBitmap? {
+        cache.get(key)?.let { return it }
         val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull() ?: return null
         bitmap.prepareToDraw() // upload to the GPU now, not on the frame that first shows it
-        return bitmap.asImageBitmap().also { cache.put(uri, it) }
+        return bitmap.asImageBitmap().also { cache.put(key, it) }
     }
 }
 
 // ---------- Editing ----------
 
 @Composable
-private fun Editor(start: Draft, onSave: (Draft) -> Unit) {
+private fun Editor(start: Draft, person: Person?, onSave: (Draft, PhotoEdit) -> Unit) {
     var d by remember(start) { mutableStateOf(start) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var photo by remember(start) { mutableStateOf<PhotoEdit>(PhotoEdit.Keep) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // The system photo picker: no permission needed, and only the one photo chosen is shared.
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val jpeg = withContext(Dispatchers.IO) { Square.jpeg(context, uri) }
+            if (jpeg != null) photo = PhotoEdit.Set(jpeg) else problem = "That photo couldn't be opened"
+        }
+    }
+    fun choosePhoto() = runCatching { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val hasPhoto = when (photo) { is PhotoEdit.Set -> true; PhotoEdit.Remove -> false; PhotoEdit.Keep -> person?.photo != null }
+    fun setPhone(i: Int, ph: Phone) { d = d.copy(phones = d.phones.toMutableList().also { it[i] = ph }); problem = null }
+
     Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 600.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val shown = photo
+            Box(Modifier.size(84.dp).press(if (hasPhoto) "Change photo" else "Add a photo", sink = 0.94f) { choosePhoto() }) {
+                when {
+                    shown is PhotoEdit.Set -> {
+                        val img = remember(shown) { BitmapFactory.decodeByteArray(shown.jpeg, 0, shown.jpeg.size)?.asImageBitmap() }
+                        if (img != null) Image(img, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                    }
+                    person != null && shown == PhotoEdit.Keep -> Face(person, 84.dp)
+                    else -> Face(Person(0, "", d.name), 84.dp)
+                }
+                if (!hasPhoto) Box(Modifier.align(Alignment.BottomEnd).size(28.dp).clip(CircleShape).background(Red), contentAlignment = Alignment.Center) {
+                    Icon(Icons.PLUS, size = 16.dp, stroke = 2.2f)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(if (hasPhoto) "Change photo" else "Add a photo", lead = Icons.PERSON) { choosePhoto() }
+                if (hasPhoto) Chip("Remove photo", lead = Icons.TRASH) { photo = if (person?.photo != null) PhotoEdit.Remove else PhotoEdit.Keep }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
         Caption("Name", Modifier.padding(start = 6.dp, bottom = 8.dp))
         // A new contact starts typing straight into the name.
         Field(d.name, { d = d.copy(name = it); problem = null }, "Full name", autoFocus = start.name.isEmpty() && start.phones.all { it.number.isEmpty() })
-        Spacer(Modifier.height(16.dp))
-        Caption("Phone", Modifier.padding(start = 6.dp, bottom = 8.dp))
+        Spacer(Modifier.height(18.dp))
+        Caption(if (d.phones.size > 1) "Phone numbers" else "Phone", Modifier.padding(start = 6.dp, bottom = 8.dp))
         d.phones.forEachIndexed { i, ph ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-                Field(ph.number, { v -> d = d.copy(phones = d.phones.toMutableList().also { it[i] = ph.copy(number = v) }); problem = null }, "Number", Modifier.weight(1f), keyboard = KeyboardType.Phone)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Field(ph.number, { v -> setPhone(i, ph.copy(number = v)) }, "Number", Modifier.weight(1f), keyboard = KeyboardType.Phone)
                 if (d.phones.size > 1) { Spacer(Modifier.width(8.dp)); RoundButton(Icons.CLOSE, "Remove number", size = 44.dp) { d = d.copy(phones = d.phones.filterIndexed { k, _ -> k != i }) } }
             }
+            LabelChips(ph.label) { setPhone(i, ph.copy(label = it)) }
+            Spacer(Modifier.height(if (i < d.phones.lastIndex) 16.dp else 10.dp))
         }
-        Say("+ Add another number", Modifier.press(sink = 0.97f) { d = d.copy(phones = d.phones + Phone("")) }.padding(6.dp), color = Grey, size = 14.sp)
-        Spacer(Modifier.height(12.dp))
+        // A second number starts as Work, so two numbers are told apart from the start.
+        Chip("Add another number", lead = Icons.PLUS, modifier = Modifier.padding(start = 2.dp)) {
+            val used = d.phones.map { it.label.lowercase() }.toSet()
+            val next = listOf("Work", "WhatsApp", "Home", "Office", "Other").firstOrNull { it.lowercase() !in used } ?: "Other"
+            d = d.copy(phones = d.phones + Phone("", if (d.phones.isEmpty()) PhoneLabels.MOBILE else next))
+        }
+        Spacer(Modifier.height(18.dp))
         Caption("Email", Modifier.padding(start = 6.dp, bottom = 8.dp))
         d.emails.forEachIndexed { i, e ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
@@ -524,14 +586,46 @@ private fun Editor(start: Draft, onSave: (Draft) -> Unit) {
                 Spacer(Modifier.width(8.dp)); RoundButton(Icons.CLOSE, "Remove email", size = 44.dp) { d = d.copy(emails = d.emails.filterIndexed { k, _ -> k != i }) }
             }
         }
-        Say("+ Add an email", Modifier.press(sink = 0.97f) { d = d.copy(emails = d.emails + Email("")) }.padding(6.dp), color = Grey, size = 14.sp)
-        Spacer(Modifier.height(12.dp))
+        Chip(if (d.emails.isEmpty()) "Add an email" else "Add another email", lead = Icons.PLUS, modifier = Modifier.padding(start = 2.dp)) { d = d.copy(emails = d.emails + Email("")) }
+        Spacer(Modifier.height(18.dp))
         Caption("Birthday", Modifier.padding(start = 6.dp, bottom = 8.dp))
         Field(d.birthday, { d = d.copy(birthday = it); problem = null }, "Like 14 March, or 14 March 1990")
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         problem?.let { Say(it, color = Red, size = 14.sp, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)) }
-        Pill("Save", Modifier.fillMaxWidth()) { val why = d.problem(); if (why != null) problem = why else onSave(d) }
+        Pill("Save", Modifier.fillMaxWidth()) { val why = d.problem(); if (why != null) problem = why else onSave(d, photo) }
     }
+}
+
+/**
+ * What a number is: Mobile, WhatsApp, Work, Office, Home, Other, or your own words.
+ * A label from elsewhere that isn't one of these (say "Pager") shows as your own words, kept as it is.
+ */
+@Composable
+private fun LabelChips(label: String, onChange: (String) -> Unit) {
+    // Anything that isn't a chip, an empty box included, is your own words.
+    val chip = PhoneLabels.chip(label)
+    val own = chip == null
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PhoneLabels.PHONE.forEach { l -> Chip(l, on = chip == l) { onChange(l) } }
+        Chip("Custom", on = own, lead = Icons.TAG) { if (!own) onChange("") }
+    }
+    if (own) Field(label, onChange, "What is this number? Like Safaricom", Modifier.padding(top = 8.dp), autoFocus = label.isEmpty())
+}
+
+/** A picked photo as a contact photo: the middle square, at most 720 across, as a JPEG. */
+private object Square {
+    fun jpeg(context: android.content.Context, uri: Uri, side: Int = 720): ByteArray? = runCatching {
+        val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+        // Decoded straight to about the size needed; the decoder turns it upright from the camera's tag.
+        val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width; val h = info.size.height; val short = minOf(w, h)
+            if (short > side) { val f = side.toFloat() / short; decoder.setTargetSize(maxOf(1, (w * f).toInt()), maxOf(1, (h * f).toInt())) }
+        }
+        val n = minOf(bitmap.width, bitmap.height)
+        val square = android.graphics.Bitmap.createBitmap(bitmap, (bitmap.width - n) / 2, (bitmap.height - n) / 2, n, n)
+        java.io.ByteArrayOutputStream().also { square.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }.getOrNull()
 }
 
 @Composable

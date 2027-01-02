@@ -36,7 +36,7 @@ fun SettingsScreen(model: Model, onReminders: (Boolean) -> Unit, onBack: () -> U
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).card(24.dp, Raised).verticalScroll(rememberScrollState())) {
                 model.sources.forEachIndexed { i, (key, count) ->
-                    if (i > 0) Rule()
+                    if (i > 0) Rule(gap = Card)
                     val (label, account) = labels[key] ?: (key to null)
                     val on = key !in model.hidden
                     Item(label, listOfNotNull("$count ${if (count == 1) "person" else "people"}", account).joinToString(" · "), onClick = { model.toggleSource(key) }) {

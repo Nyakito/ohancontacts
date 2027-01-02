@@ -112,7 +112,7 @@ fun ColumnScope.NamePanel(chosen: AppName.Name, onChoose: (AppName.Name) -> Unit
     Spacer(Modifier.height(12.dp))
     Column(Modifier.fillMaxWidth().card(24.dp, Raised)) {
         AppName.all.forEachIndexed { i, n ->
-            if (i > 0) Rule()
+            if (i > 0) Rule(gap = Card)
             Item(n.label, onClick = { onChoose(n) }) { if (n === chosen) Icon(Icons.CHECK, size = 20.dp) }
         }
     }

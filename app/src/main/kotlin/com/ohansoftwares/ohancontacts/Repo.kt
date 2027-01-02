@@ -12,6 +12,7 @@ import android.provider.ContactsContract.CommonDataKinds.Email as CEmail
 import android.provider.ContactsContract.CommonDataKinds.Phone as CPhone
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.GroupMembership
 import android.provider.ContactsContract.AggregationExceptions
 import android.provider.ContactsContract.Groups
@@ -44,6 +45,11 @@ interface Source {
     fun setGroup(p: Person, g: Group, on: Boolean) {}
     /** Joins people into one contact, the way Android links duplicates. Nothing is deleted. */
     fun merge(people: List<Person>) {}
+    /**
+     * Sets a contact's photo, a square JPEG, or takes it away when [jpeg] is null. A new
+     * contact passes the raw contact [create] gave back; an existing one passes [p].
+     */
+    fun photo(p: Person?, raw: Long?, jpeg: ByteArray?) {}
     fun watch(onChange: () -> Unit) {}
     fun unwatch() {}
 }
@@ -56,7 +62,7 @@ class PhoneContacts(context: Context) : Source {
 
     override fun load(): List<Person> {
         val phones = HashMap<Long, MutableList<Phone>>()
-        cr.query(CPhone.CONTENT_URI, arrayOf(CPhone.CONTACT_ID, CPhone.NUMBER, CPhone.TYPE, CPhone.LABEL), null, null, null)?.use { c ->
+        cr.query(CPhone.CONTENT_URI, arrayOf(CPhone.CONTACT_ID, CPhone.NUMBER, CPhone.TYPE, CPhone.LABEL), null, null, CPhone._ID)?.use { c ->
             while (c.moveToNext()) {
                 val number = c.getString(1) ?: continue
                 val label = CPhone.getTypeLabel(res, c.getInt(2), c.getString(3)).toString()
@@ -66,7 +72,7 @@ class PhoneContacts(context: Context) : Source {
             }
         }
         val emails = HashMap<Long, MutableList<Email>>()
-        cr.query(CEmail.CONTENT_URI, arrayOf(CEmail.CONTACT_ID, CEmail.ADDRESS, CEmail.TYPE, CEmail.LABEL), null, null, null)?.use { c ->
+        cr.query(CEmail.CONTENT_URI, arrayOf(CEmail.CONTACT_ID, CEmail.ADDRESS, CEmail.TYPE, CEmail.LABEL), null, null, CEmail._ID)?.use { c ->
             while (c.moveToNext()) {
                 val a = c.getString(1) ?: continue
                 val list = emails.getOrPut(c.getLong(0)) { mutableListOf() }
@@ -89,14 +95,14 @@ class PhoneContacts(context: Context) : Source {
         val out = ArrayList<Person>()
         cr.query(
             Contacts.CONTENT_URI,
-            arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME_PRIMARY, Contacts.STARRED, Contacts.PHOTO_THUMBNAIL_URI, Contacts.CONTACT_LAST_UPDATED_TIMESTAMP),
+            arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME_PRIMARY, Contacts.STARRED, Contacts.PHOTO_THUMBNAIL_URI, Contacts.CONTACT_LAST_UPDATED_TIMESTAMP, Contacts.PHOTO_ID, Contacts.PHOTO_FILE_ID),
             null, null, null,
         )?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val ps = phones[id].orEmpty(); val es = emails[id].orEmpty()
                 val name = c.getString(2)?.takeIf { it.isNotBlank() } ?: ps.firstOrNull()?.number ?: es.firstOrNull()?.address ?: continue
-                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5), birthdays[id], groups[id].orEmpty(), sources[id].orEmpty())
+                out += Person(id, c.getString(1) ?: "", name, ps, es, c.getInt(3) == 1, c.getString(4), c.getLong(5), birthdays[id], groups[id].orEmpty(), sources[id].orEmpty(), c.getLong(6) * 1_000_003 + c.getLong(7))
             }
         }
         return People.sorted(out)
@@ -193,9 +199,39 @@ class PhoneContacts(context: Context) : Source {
         })
     }
 
+    // Android's own kinds keep their type, so other apps read them in their language;
+    // anything else, WhatsApp and Office included, is saved as the words given.
     private fun phoneType(l: String) = when (l.lowercase()) {
         "mobile" -> CPhone.TYPE_MOBILE; "home" -> CPhone.TYPE_HOME; "work" -> CPhone.TYPE_WORK; "main" -> CPhone.TYPE_MAIN
-        "other" -> CPhone.TYPE_OTHER; else -> CPhone.TYPE_CUSTOM
+        "other" -> CPhone.TYPE_OTHER; "work mobile" -> CPhone.TYPE_WORK_MOBILE; "pager" -> CPhone.TYPE_PAGER
+        "work fax" -> CPhone.TYPE_FAX_WORK; "home fax" -> CPhone.TYPE_FAX_HOME; else -> CPhone.TYPE_CUSTOM
+    }
+
+    override fun photo(p: Person?, raw: Long?, jpeg: ByteArray?) {
+        // The raw contacts the photo can go on: not WhatsApp's, which its sync rewrites.
+        val raws = if (raw != null) listOf(raw) else cr.query(
+            RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE),
+            "${RawContacts.CONTACT_ID}=? AND ${RawContacts.DELETED}=0", arrayOf(p?.id.toString()), null,
+        )?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1).orEmpty()) } }
+            .orEmpty().sortedBy { (_, type) -> if (type == "com.whatsapp") 1 else 0 }.map { it.first }
+        if (jpeg == null) {
+            // Taken away everywhere it can be; an account that won't allow it keeps its own.
+            for (r in raws) runCatching {
+                cr.delete(Data.CONTENT_URI, "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?", arrayOf(r.toString(), Photo.CONTENT_ITEM_TYPE))
+            }
+            return
+        }
+        val target = raws.firstOrNull() ?: error("no raw contact")
+        val dir = android.net.Uri.withAppendedPath(ContentUris.withAppendedId(RawContacts.CONTENT_URI, target), RawContacts.DisplayPhoto.CONTENT_DIRECTORY)
+        cr.openAssetFileDescriptor(dir, "rw")?.use { fd -> fd.createOutputStream().use { it.write(jpeg) } } ?: error("can't write the photo")
+        // Another account's photo would otherwise still win on the merged contact. The provider
+        // files the photo a moment after the stream closes, so wait for its row.
+        repeat(20) {
+            val done = cr.update(Data.CONTENT_URI, android.content.ContentValues().apply { put(Data.IS_PRIMARY, 1); put(Data.IS_SUPER_PRIMARY, 1) },
+                "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE}=?", arrayOf(target.toString(), Photo.CONTENT_ITEM_TYPE))
+            if (done > 0) return
+            Thread.sleep(100)
+        }
     }
     private fun emailType(l: String) = when (l.lowercase()) {
         "home", "personal" -> CEmail.TYPE_HOME; "work" -> CEmail.TYPE_WORK; "other" -> CEmail.TYPE_OTHER; else -> CEmail.TYPE_CUSTOM
@@ -284,10 +320,10 @@ class PhoneContacts(context: Context) : Source {
 }
 
 /** Made-up people, used for screenshots so no one's real contacts are ever published. */
-class DemoContacts : Source {
+class DemoContacts(private val dir: java.io.File? = null) : Source {
     private var next = 100L
     private val list = listOf(
-        Person(1, "1", "Amani Otieno", listOf(Phone("+254 712 345 678"), Phone("+254 20 555 0101", "Work")), listOf(Email("amani@example.com")), starred = true,
+        Person(1, "1", "Amani Otieno", listOf(Phone("+254 712 345 678"), Phone("+254 798 321 654", "WhatsApp"), Phone("+254 20 555 0101", "Office")), listOf(Email("amani@example.com")), starred = true,
             birthday = demoDay(3, 1994), groups = setOf(901L, 902L)),
         Person(2, "2", "Brian Kiprono", listOf(Phone("+254 733 444 555")), groups = setOf(902L)),
         Person(3, "3", "Chebet Langat", listOf(Phone("+254 701 222 333")), starred = true, birthday = demoDay(0, 1998), groups = setOf(901L)),
@@ -331,6 +367,13 @@ class DemoContacts : Source {
     override fun contactOf(raw: Long) = raw to "$raw"
     override fun update(p: Person, d: Draft) { val c = d.cleaned(); list.replaceAll { if (it.id == p.id) it.copy(name = c.name, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it }; listener?.invoke() }
     override fun delete(p: Person) { list.removeAll { it.id == p.id }; listener?.invoke() }
+    // Photos go in a file of the app's own, so the demo never touches the phone's contacts.
+    override fun photo(p: Person?, raw: Long?, jpeg: ByteArray?) {
+        val id = p?.id ?: raw ?: return
+        val n = next++
+        val uri = if (jpeg == null || dir == null) null else java.io.File(dir, "demo-$id-$n.jpg").also { it.writeBytes(jpeg) }.toURI().toString().replace("file:/", "file:///")
+        list.replaceAll { if (it.id == id) it.copy(photo = uri, photoId = if (uri == null) 0 else n) else it }; listener?.invoke()
+    }
     override fun star(p: Person, on: Boolean) { list.replaceAll { if (it.id == p.id) it.copy(starred = on) else it }; listener?.invoke() }
     override fun watch(onChange: () -> Unit) { listener = onChange }
     override fun unwatch() { listener = null }

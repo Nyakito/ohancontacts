@@ -92,7 +92,7 @@ import androidx.compose.ui.unit.sp
 import com.ohansoftwares.ohancontacts.R
 
 // The Ohan UI kit (from OhanCam): black, white, dots, and one red.
-// Red means live, recording, an error or a needle. Nothing else.
+// Red means what you chose, live, an error or a needle. Nothing else.
 
 val Black = Color.Black
 val White = Color.White
@@ -129,10 +129,10 @@ fun dotted(text: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
-/** Small spaced capitals above a group, like Nothing's settings. */
+/** A few words above a group, in sentence case like the rest of the family. */
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier, color: Color = Grey) =
-    BasicText(text.uppercase(), modifier, TextStyle(color = color, fontFamily = Grotesk, fontWeight = FontWeight(500), fontSize = 11.sp, letterSpacing = 0.14.em))
+    BasicText(text, modifier, TextStyle(color = color, fontFamily = Grotesk, fontWeight = FontWeight(500), fontSize = 13.sp, letterSpacing = 0.01.em))
 
 /** Line icons on a 24 grid, 1.7 stroke, round ends. */
 object Icons {
@@ -232,16 +232,16 @@ fun Pill(text: String, modifier: Modifier = Modifier, dark: Boolean = false, dan
     ) { Say(text, color = if (dark || danger) White else Black, weight = 500, lines = 1) }
 }
 
-/** A choice among a few, as a row of pills; the chosen one is white. */
+/** A choice among a few, as a row of pills; the chosen one is red. */
 @Composable
 fun <T> Choice(options: List<T>, chosen: T, name: (T) -> String, modifier: Modifier = Modifier, onChoose: (T) -> Unit) {
     Row(modifier.clip(CircleShape).background(Card).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { o ->
             val on = o == chosen
             Box(
-                Modifier.weight(1f).press(name(o)) { onChoose(o) }.background(if (on) White else Card, CircleShape).padding(vertical = 11.dp),
+                Modifier.weight(1f).press(name(o)) { onChoose(o) }.background(if (on) Red else Card, CircleShape).padding(vertical = 11.dp),
                 contentAlignment = Alignment.Center,
-            ) { Say(name(o), size = 14.sp, color = if (on) Black else Grey, weight = 500) }
+            ) { Say(name(o), size = 14.sp, color = if (on) White else Grey, weight = 500) }
         }
     }
 }
@@ -256,7 +256,30 @@ fun Toggle(on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Un
 }
 
 /** A dark rounded card. */
-fun Modifier.card(radius: Dp = 26.dp, color: Color = Card) = this.clip(RoundedCornerShape(radius)).background(color)
+fun Modifier.card(radius: Dp = 22.dp, color: Color = Card) = this.clip(RoundedCornerShape(radius)).background(color)
+
+/**
+ * Row [i] of [n] in a group: each row is its own card, a hair apart, with the group's
+ * outer corners round and the inner ones nearly square.
+ */
+fun Modifier.cell(i: Int, n: Int, color: Color = Card): Modifier {
+    val top = if (i == 0) 22.dp else 6.dp
+    val bottom = if (i == n - 1) 22.dp else 6.dp
+    return this.padding(top = if (i == 0) 0.dp else 2.dp).clip(RoundedCornerShape(top, top, bottom, bottom)).background(color)
+}
+
+/** A small pill to pick or add with; red when it's the one chosen. */
+@Composable
+fun Chip(text: String, on: Boolean = false, modifier: Modifier = Modifier, lead: String? = null, onClick: () -> Unit) {
+    Row(
+        modifier.press(text, sink = 0.94f, onClick = onClick).background(if (on) Red else Raised, CircleShape)
+            .padding(start = if (lead != null) 12.dp else 16.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (lead != null) { Icon(lead, size = 16.dp, color = if (on) White else Grey, stroke = 2f); Spacer(Modifier.width(6.dp)) }
+        Say(text, size = 14.sp, weight = 500, color = if (on) White else Grey, lines = 1)
+    }
+}
 
 /** A row in a card: title, optional detail, and something on the right. */
 @Composable
@@ -336,9 +359,9 @@ fun Field(
     }
 }
 
-/** A thin line between rows. */
+/** The gap between rows of a card: a hair of what's behind it, so each row reads as its own card. */
 @Composable
-fun Rule(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(Line))
+fun Rule(modifier: Modifier = Modifier, gap: Color = Black) = Box(modifier.fillMaxWidth().height(2.dp).background(gap))
 
 /** A red dot that means "live". */
 @Composable

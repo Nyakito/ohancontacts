@@ -33,7 +33,9 @@
 - **Search** finds any part of a name, the start of each word ("ot am" finds Amani Otieno), initials, numbers with or without the country code ("0733" finds +254 733…), and emails.
 - **Drag the letters** on the right to jump through the list.
 - On a contact's page, **star** adds them to Favourites, **hold a number** to copy it.
-- If someone has several numbers, Call and Message ask which one.
+- **Photos:** in the edit panel, tap the circle or **Add a photo** to pick one from your gallery. It's cropped to a square and saved with the contact, so your dialer and other apps show it too. **Remove photo** takes it away.
+- **What each number is:** under every number in the edit panel, pick Mobile, WhatsApp, Work, Office, Home or Other, or **Custom** to write your own (like "Safaricom"). A second number starts as Work, so two numbers are told apart from the start.
+- If someone has several numbers, Call and Message ask which one. WhatsApp goes straight to the number labelled WhatsApp, and that number gets a WhatsApp button on their page.
 - New contacts are saved where your phone saves new contacts (Settings → Contacts → default account).
 - **Groups:** tap a chip under the search bar to show one group. On a contact's page, **Groups** adds or removes them. Make a new group from the **⋯** menu.
 - **Swipe a contact right to call, left to message.** The icon behind fills in when you've gone far enough; let go short of it and nothing happens. Calls open your dialer, so nothing dials by itself.
@@ -76,6 +78,12 @@ Each phase ships as its own release, and each item is ticked off as it lands.
 - [x] Birthday reminders on the day.
 - [x] Swipe a contact right to call, left to message.
 - [x] Back up all contacts to one file and restore them.
+
+### Since then
+
+- [x] Contact photos: add, change or remove one in the edit panel.
+- [x] A label for every number: Mobile, WhatsApp, Work, Office, Home, Other, or your own words.
+- [x] The family's new look: the list in rounded cards a letter at a time, sentence-case headings, and red for what you chose.
 
 ## Install
 

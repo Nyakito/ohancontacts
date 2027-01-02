@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,21 +63,21 @@ fun ColumnScope.Tools(model: Model, onBirthdays: () -> Unit, onDuplicates: () ->
     // Both are worked out in the background when contacts load, so the menu opens at once.
     val soon = model.soonBirthdays
     val dupes = model.duplicates.size
-    Column(Modifier.card()) {
+    Column(Modifier.card(color = Raised)) {
         Item("Birthdays", if (soon == 0) "None in the next month" else "$soon in the next month", onClick = onBirthdays) { Icon(Icons.CAKE, color = Grey) }
-        Rule()
+        Rule(gap = Card)
         Item("Duplicates", if (dupes == 0) "None found" else "$dupes to look at", onClick = onDuplicates) { if (dupes > 0) LiveDot() else Icon(Icons.CHECK, color = Faint) }
-        Rule()
+        Rule(gap = Card)
         Item("New group", "A label such as Family or Work", onClick = onNewGroup) { Icon(Icons.PLUS, color = Grey) }
     }
     Spacer(Modifier.height(12.dp))
-    Column(Modifier.card()) {
+    Column(Modifier.card(color = Raised)) {
         Item(if (model.group != null) "Back up ${model.group!!.title}" else "Back up everyone", "One .vcf file with favourites, groups and birthdays. Any phone can read it", onClick = onExport) { Icon(Icons.SHARE, color = Grey) }
-        Rule()
+        Rule(gap = Card)
         Item("Restore or import", "Adds everyone in a .vcf file who isn't here yet", onClick = onImport) { Icon(Icons.DOWNLOAD, color = Grey) }
     }
     Spacer(Modifier.height(12.dp))
-    Column(Modifier.card()) {
+    Column(Modifier.card(color = Raised)) {
         Item("Settings", "Contacts to show, app name, birthday reminders", onClick = onSettings) { Icon(Icons.SETTINGS, color = Grey) }
     }
 }
@@ -111,12 +112,6 @@ fun GroupChips(model: Model) {
     }
 }
 
-@Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
-    Box(Modifier.press(text, sink = 0.94f, onClick = onClick).background(if (on) White else Card, CircleShape).padding(horizontal = 16.dp, vertical = 9.dp)) {
-        Say(text, size = 14.sp, weight = 500, color = if (on) Black else Grey)
-    }
-}
 
 /** A page over the list, with a back arrow. */
 @Composable
@@ -132,9 +127,9 @@ fun BirthdaysPage(model: Model, onBack: () -> Unit) = Page("Birthdays", onBack) 
     val list = remember(model.people) { Birthdays.upcoming(model.people, LocalDate.now()) }
     if (list.isEmpty()) { Empty("NO BIRTHDAYS", "Add a birthday when you edit a contact, and it shows here."); return@Page }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        items(list, key = { it.person.id }) { s ->
+        itemsIndexed(list, key = { _, it -> it.person.id }) { i, s ->
             val today = s.inDays == 0
-            Row(Modifier.fillMaxWidth().press(s.person.name, sink = 0.98f) { onBack(); model.show(s.person) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).cell(i, list.size).press(s.person.name, sink = 0.98f) { onBack(); model.show(s.person) }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(56.dp).then(if (today) Modifier.border(2.dp, White, CircleShape) else Modifier), contentAlignment = Alignment.Center) { Face(s.person, 46.dp) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -180,9 +175,9 @@ fun DuplicatesPage(model: Model, onBack: () -> Unit) = Page("Duplicates", onBack
 @Composable
 fun ColumnScope.Labels(model: Model, p: Person, onNewGroup: () -> Unit) {
     if (model.groups.isEmpty()) Say("No groups yet.", color = Grey, modifier = Modifier.padding(bottom = 12.dp))
-    else Column(Modifier.card().heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+    else Column(Modifier.card(color = Raised).heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
         model.groups.forEachIndexed { i, g ->
-            if (i > 0) Rule()
+            if (i > 0) Rule(gap = Card)
             val on = g.has(p)
             Item(g.title, onClick = { model.setGroup(p, g, !on) }) { Toggle(on) { model.setGroup(p, g, it) } }
         }
