@@ -188,14 +188,17 @@ class Model(private val context: Context, private val source: Source, private va
             // Show the change at once; the reload after saving confirms it.
             val c = d.cleaned()
             people = People.sorted(people.map { if (it.id == existing.id) it.copy(name = c.name.ifEmpty { it.name }, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it })
-            write("Saved") {
-                // The photo first: saving the name can give the contact a new id.
-                when (photo) {
-                    PhotoEdit.Keep -> {}
-                    PhotoEdit.Remove -> source.photo(existing, null, null)
-                    is PhotoEdit.Set -> source.photo(existing, null, photo.jpeg)
+            scope.launch {
+                var photoFailed = false
+                val ok = withContext(Dispatchers.IO) {
+                    // The photo first: saving the name can give the contact a new id. A photo
+                    // that won't save doesn't undo the rest of the edit.
+                    if (photo != PhotoEdit.Keep) runCatching { source.photo(existing, null, (photo as? PhotoEdit.Set)?.jpeg) }
+                        .onFailure { photoFailed = true; Log.w("OhanContacts", "photo failed", it) }
+                    runCatching { source.update(existing, d) }.onFailure { Log.w("OhanContacts", "write failed", it) }.isSuccess
                 }
-                source.update(existing, d)
+                note = when { !ok -> "Couldn't save. Try again."; photoFailed -> "Saved, but not the photo"; else -> "Saved" }
+                reload()
             }
         }
     }
