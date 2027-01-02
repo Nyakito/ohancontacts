@@ -86,7 +86,7 @@ class HomeActivity : ComponentActivity() {
                 )
             }
             // A contact tapped in the dialer, messages or a call log opens on their page.
-            Intent.ACTION_VIEW, Intent.ACTION_EDIT, ContactsContract.QuickContact.ACTION_QUICK_CONTACT ->
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT, ContactsContract.QuickContact.ACTION_QUICK_CONTACT, "com.android.contacts.action.QUICK_CONTACT" ->
                 if (data?.authority == ContactsContract.AUTHORITY) model.show(data) else if (intent.action == Intent.ACTION_VIEW) data?.let(model::peek)
         }
     }

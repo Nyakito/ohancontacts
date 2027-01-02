@@ -45,6 +45,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <action android:name="android.intent.action.EDIT" />
+                <!-- The dialer's name for it, and the older one some apps still use. -->
+                <action android:name="android.provider.action.QUICK_CONTACT" />
                 <action android:name="com.android.contacts.action.QUICK_CONTACT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="vnd.android.cursor.item/contact" />
