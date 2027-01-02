@@ -19,6 +19,7 @@ import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
+import android.provider.ContactsContract
 import com.ohansoftwares.ohancontacts.core.Sources
 import com.ohansoftwares.ohancontacts.core.Birthday
 import com.ohansoftwares.ohancontacts.core.Draft
@@ -52,12 +53,22 @@ interface Source {
     fun photo(p: Person?, raw: Long?, jpeg: ByteArray?) {}
     /** The contact another app means by a contacts address (a contact, raw contact or data row). */
     fun find(uri: android.net.Uri): Pair<Long, String>? = null
+    /** The accounts a new contact can be saved to, the phone's default first. */
+    fun targets(): List<Target> = emptyList()
     fun watch(onChange: () -> Unit) {}
     fun unwatch() {}
 }
 
 /** The phone's contacts, across every account, through ContactsContract. */
+/**
+ * An account a new contact can go to. [syncs] is whether Android syncs its contacts (null when
+ * it doesn't apply); [allowed] is false for the phone itself while the phone's default is a cloud
+ * account, because Android then refuses contacts kept only on the phone.
+ */
+data class Target(val key: String, val label: String, val detail: String?, val syncs: Boolean?, val allowed: Boolean, val isDefault: Boolean, val local: Boolean)
+
 class PhoneContacts(context: Context) : Source {
+    private val ctx = context.applicationContext
     private val cr: ContentResolver = context.contentResolver
     private val res = context.resources
     private var observer: ContentObserver? = null
@@ -112,7 +123,7 @@ class PhoneContacts(context: Context) : Source {
 
     override fun create(d: Draft): Long? {
         val c = d.cleaned()
-        val (type, name) = defaultAccount()
+        val (type, name) = c.account?.let { Sources.type(it).ifEmpty { null } to Sources.name(it).ifEmpty { null } } ?: defaultAccount()
         val ops = arrayListOf(
             ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
                 .withValue(RawContacts.ACCOUNT_TYPE, type).withValue(RawContacts.ACCOUNT_NAME, name)
@@ -177,6 +188,37 @@ class PhoneContacts(context: Context) : Source {
             RawContacts.DefaultAccount.getDefaultAccountForNewContacts(cr).account?.let { return it.type to it.name }
         }
         return null to null
+    }
+
+    /** Address books people save to by hand; chat apps' accounts (WhatsApp, Telegram, Signal) aren't offered. */
+    private val saveTypes = listOf("com.google", "com.xiaomi", "com.android.exchange", "com.google.android.exchange")
+
+    override fun targets(): List<Target> {
+        val found = LinkedHashSet<Pair<String, String>>()
+        for (t in saveTypes) runCatching { android.accounts.AccountManager.get(ctx).getAccountsByType(t).forEach { found += t to it.name } }
+        // Accounts Android won't list to this app still show through the contacts they hold.
+        val marks = saveTypes.joinToString(",") { "?" }
+        cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME), "${RawContacts.DELETED}=0 AND ${RawContacts.ACCOUNT_TYPE} IN ($marks)", saveTypes.toTypedArray(), null)?.use { c ->
+            while (c.moveToNext()) { val t = c.getString(0); val n = c.getString(1); if (t != null && n != null) found += t to n }
+        }
+        var cloudDefault: Pair<String, String>? = null
+        var localAllowed = true
+        if (Build.VERSION.SDK_INT >= 36) runCatching {
+            val d = RawContacts.DefaultAccount.getDefaultAccountForNewContacts(cr)
+            if (d.state == RawContacts.DefaultAccount.DefaultAccountAndState.DEFAULT_ACCOUNT_STATE_CLOUD) {
+                localAllowed = false
+                d.account?.let { cloudDefault = it.type to it.name; found += it.type to it.name }
+            }
+        }
+        val localType = if (Build.VERSION.SDK_INT >= 35) runCatching { RawContacts.getLocalAccountType(ctx) }.getOrNull() else null
+        val localName = if (Build.VERSION.SDK_INT >= 35) runCatching { RawContacts.getLocalAccountName(ctx) }.getOrNull() else null
+        val master = runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrNull()
+        val cloud = found.map { (t, n) ->
+            val on = runCatching { ContentResolver.getSyncAutomatically(android.accounts.Account(n, t), ContactsContract.AUTHORITY) }.getOrNull()
+            Target(Sources.key(t, n), SourceNames.label(ctx, Sources.key(t, n)), n, on?.let { it && master != false }, true, cloudDefault == (t to n), false)
+        }
+        val phone = Target(Sources.key(localType, localName), "Phone", null, null, localAllowed, localAllowed && cloudDefault == null, true)
+        return (listOf(phone) + cloud).sortedByDescending { it.isDefault }
     }
 
     override fun update(p: Person, d: Draft) {
@@ -376,8 +418,13 @@ class DemoContacts(private val dir: java.io.File? = null) : Source {
         list.replaceAll { if (it.id == keep.id) it.copy(phones = (it.phones + rest.flatMap { r -> r.phones }).distinctBy { p -> People.digits(p.number).takeLast(9) }) else it }
         list.removeAll { r -> rest.any { it.id == r.id } }; listener?.invoke()
     }
-    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails, starred = c.starred, birthday = Birthday.parse(c.birthday)); listener?.invoke(); return id }
+    override fun create(d: Draft): Long { val c = d.cleaned(); val id = next++; list += Person(id, "$id", c.name, c.phones, c.emails, starred = c.starred, birthday = Birthday.parse(c.birthday), sources = setOf(c.account ?: DEMO_GOOGLE)); listener?.invoke(); return id }
     override fun contactOf(raw: Long) = raw to "$raw"
+    override fun targets() = listOf(
+        Target(DEMO_PHONE, "Phone", null, null, allowed = true, isDefault = false, local = true),
+        Target(DEMO_GOOGLE, "Google", "you@example.com", syncs = true, allowed = true, isDefault = true, local = false),
+        Target(Sources.key("com.google", "work@example.com"), "Google", "work@example.com", syncs = false, allowed = true, isDefault = false, local = false),
+    ).sortedByDescending { it.isDefault }
     override fun update(p: Person, d: Draft) { val c = d.cleaned(); list.replaceAll { if (it.id == p.id) it.copy(name = c.name, phones = c.phones, emails = c.emails, birthday = Birthday.parse(c.birthday)) else it }; listener?.invoke() }
     override fun delete(p: Person) { list.removeAll { it.id == p.id }; listener?.invoke() }
     // Photos go in a file of the app's own, so the demo never touches the phone's contacts.

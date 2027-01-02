@@ -115,6 +115,36 @@ class Model(private val context: Context, private val source: Source, private va
         return plain.mapValues { (k, l) -> l to Sources.name(k).ifEmpty { null }?.takeIf { l in twice || Sources.type(k) == "com.google" } }
     }
 
+    /** The accounts a new contact can go to (Settings → Save new contacts to). */
+    var targets by mutableStateOf<List<Target>>(emptyList())
+        private set
+    // The demo keeps its own, so trying it never changes where real contacts go.
+    private val saveKey = if (source is PhoneContacts) "saveTo" else "demoSaveTo"
+    /** The account picked for new contacts, or null for the phone's default. */
+    var saveTo by mutableStateOf(prefs.getString(saveKey, null))
+        private set
+
+    /** Where the next new contact goes: the pick if it's still there and allowed, else the phone's default. */
+    val saveTarget: Target? get() = targets.firstOrNull { it.key == saveTo && it.allowed } ?: targets.firstOrNull { it.isDefault } ?: targets.firstOrNull { it.allowed }
+
+    fun chooseSaveTo(t: Target) {
+        if (!t.allowed) return
+        saveTo = t.key
+        prefs.edit().putString(saveKey, t.key).apply()
+    }
+
+    /** Again after Settings, where sync or the phone's default account may have changed. */
+    fun refreshTargets() = scope.launch {
+        val ts = withContext(Dispatchers.IO) { runCatching { source.targets() }.getOrDefault(targets) }
+        targets = ts
+        val pick = saveTo
+        if (pick != null && ts.isNotEmpty() && ts.none { it.key == pick && it.allowed }) {
+            saveTo = null
+            prefs.edit().remove(saveKey).apply()
+            note = "That account is gone. New contacts go to ${ts.firstOrNull { it.isDefault }?.let { it.detail ?: it.label } ?: "the phone's default"}"
+        }
+    }
+
     /** Shows or hides one account's contacts; the last one shown stays. */
     fun toggleSource(key: String) {
         val next = Sources.toggle(sources.map { it.first }, hidden, key)
@@ -156,6 +186,7 @@ class Model(private val context: Context, private val source: Source, private va
             found = dupes
             soonBirthdays = soon
             sourceLabels = withContext(Dispatchers.IO) { labels(counts.map { it.first }) }
+            refreshTargets()
             // Shortcuts and the widget show real favourites, never the demo's.
             if (source is PhoneContacts) withContext(Dispatchers.IO) {
                 runCatching { Favourites.shortcuts(context, list) }

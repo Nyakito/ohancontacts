@@ -173,6 +173,8 @@ data class Draft(
     /** From a backup: whether they were a favourite, and the groups they were in, by title. */
     val starred: Boolean = false,
     val groups: List<String> = emptyList(),
+    /** Where a new contact is saved, as a [Sources.key]; null for the phone's default account. */
+    val account: String? = null,
 ) {
     /** The draft with blank rows removed and text trimmed. */
     fun cleaned() = copy(

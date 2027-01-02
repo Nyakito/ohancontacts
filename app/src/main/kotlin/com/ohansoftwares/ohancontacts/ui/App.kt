@@ -145,7 +145,7 @@ fun App(model: Model, askNotify: ((Boolean) -> Unit) -> Unit) {
 
         val editOpen = creating || editing != null
         Panel(editOpen, onClose = { creating = false; editing = null; model.asked = null }, title = if (editing != null) "Edit" else "New contact") {
-            if (editOpen) Editor(remember(editing, model.asked) { editing?.let(Draft::of) ?: model.asked ?: Draft() }, editing) { d, photo ->
+            if (editOpen) Editor(remember(editing, model.asked) { editing?.let(Draft::of) ?: model.asked ?: Draft() }, editing, model.targets, model.saveTarget?.key) { d, photo ->
                 model.save(editing, d, photo); creating = false; editing = null; model.asked = null
             }
         }
@@ -468,6 +468,11 @@ private fun PersonPage(model: Model, p: Person, onEdit: () -> Unit, onDelete: ()
         }
         GroupLine(model.groups, p, onLabels)
         Spacer(Modifier.height(18.dp))
+        // Which accounts hold them, so it's plain whether they're backed up.
+        val where = remember(p.sources, model.sourceLabels) {
+            p.sources.map { k -> model.sourceLabels[k]?.let { (l, a) -> if (a != null) "$l ($a)" else l } ?: k.substringBefore('|') }.distinct()
+        }
+        if (where.isNotEmpty()) Say("Saved in " + where.joinToString(", "), Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), size = 13.sp, color = Faint, align = TextAlign.Center)
         Say("Hold a number to copy it.", Modifier.fillMaxWidth(), size = 13.sp, color = Faint, align = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         Pill("Delete contact", Modifier.fillMaxWidth().padding(horizontal = 16.dp), dark = true, onClick = onDelete)
@@ -521,8 +526,12 @@ private object Photos {
 // ---------- Editing ----------
 
 @Composable
-private fun Editor(start: Draft, person: Person?, onSave: (Draft, PhotoEdit) -> Unit) {
+private fun Editor(start: Draft, person: Person?, targets: List<com.ohansoftwares.ohancontacts.Target>, chosen: String?, onSave: (Draft, PhotoEdit) -> Unit) {
     var d by remember(start) { mutableStateOf(start) }
+    // Where this new contact goes: the account picked in Settings until you choose another here.
+    // That list can arrive after the panel opens, so it isn't copied in at the start.
+    var picked by remember(start) { mutableStateOf<String?>(null) }
+    val account = picked ?: chosen
     var problem by remember { mutableStateOf<String?>(null) }
     var photo by remember(start) { mutableStateOf<PhotoEdit>(PhotoEdit.Keep) }
     val context = LocalContext.current
@@ -593,8 +602,14 @@ private fun Editor(start: Draft, person: Person?, onSave: (Draft, PhotoEdit) -> 
         Caption("Birthday", Modifier.padding(start = 6.dp, bottom = 8.dp))
         Field(d.birthday, { d = d.copy(birthday = it); problem = null }, "Like 14 March, or 14 March 1990")
         Spacer(Modifier.height(18.dp))
+        // A new contact only: an existing one stays in the accounts that hold it.
+        if (person == null && targets.size > 1) {
+            Caption("Save to", Modifier.padding(start = 6.dp, bottom = 8.dp))
+            SaveToList(targets, account, Card) { t -> if (t.allowed) picked = t.key }
+            Spacer(Modifier.height(18.dp))
+        }
         problem?.let { Say(it, color = Red, size = 14.sp, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)) }
-        Pill("Save", Modifier.fillMaxWidth()) { val why = d.problem(); if (why != null) problem = why else onSave(d, photo) }
+        Pill("Save", Modifier.fillMaxWidth()) { val why = d.problem(); if (why != null) problem = why else onSave(if (person == null) d.copy(account = account) else d, photo) }
     }
 }
 

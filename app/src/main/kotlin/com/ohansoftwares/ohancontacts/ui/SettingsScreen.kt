@@ -26,10 +26,18 @@ fun SettingsScreen(model: Model, onReminders: (Boolean) -> Unit, onBack: () -> U
     val context = LocalContext.current
     val name = remember { NameState(context) }
     var picking by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val labels = model.sourceLabels
     SettingsPage(onBack, panels = {
         Panel(name.open, onClose = { name.open = false }, title = "App name") {
             NamePanel(name.current) { n -> AppName.choose(context, n); name.current = n; name.open = false; model.note = "${n.label} when you leave the app" }
+        }
+        Panel(saving, onClose = { saving = false }, title = "Save new contacts to") {
+            Say("Contacts you add here go to this account. A Google account backs them up and puts them on your other devices; OhanContacts itself never goes online.", size = 14.sp, color = Grey)
+            Spacer(Modifier.height(12.dp))
+            SaveToList(model.targets, model.saveTarget?.key, Card) { t -> if (t.allowed) { model.chooseSaveTo(t) } }
+            Spacer(Modifier.height(14.dp))
+            Pill("Done", Modifier.fillMaxWidth()) { saving = false }
         }
         Panel(picking, onClose = { picking = false }, title = "Contacts to show") {
             Say("The list shows people saved in the accounts you leave on. Someone in two accounts shows while either is on.", size = 14.sp, color = Grey)
@@ -59,6 +67,11 @@ fun SettingsScreen(model: Model, onReminders: (Boolean) -> Unit, onBack: () -> U
                 else -> model.sources.filter { it.first !in model.hidden }.map { labels[it.first]?.first ?: it.first }.distinct().joinToString(", ") + " · ${model.visible.size} people"
             }
             Setting(PEOPLE, "Contacts to show", detail, enabled = model.sources.size > 1, onClick = { picking = true })
+            Rule()
+            val t = model.saveTarget
+            Setting(Icons.MAIL, "Save new contacts to",
+                t?.let { listOfNotNull(it.detail ?: it.label, when { it.local -> "only on this phone"; it.syncs == false -> "sync off"; else -> "syncs" }).joinToString(" · ") } ?: "The phone's default",
+                enabled = model.targets.size > 1, onClick = { saving = true })
         }
         Group("Reminders") {
             SettingSwitch(Icons.CAKE, "Birthday reminders",
